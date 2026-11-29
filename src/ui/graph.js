@@ -105,15 +105,17 @@ export function mountGraph(state, Alpine, pageSize) {
       if (merge) nodes.push(graphElement('circle',{cx:x(lane),cy:at,r:1.6,class:'merge-core'}));
       const item=document.createElement('div');
       item.className='graph-row-item';
-      const button=document.createElement('button');
-      button.type='button';
-      button.className='graph-row';
-      button.dataset.sha=commit.sha;
-      button.style.height=h+'px';
+      // Native buttons can prevent a text selection inside the row in WebKit.
+      const entry=document.createElement('div');
+      entry.className='graph-row';
+      entry.tabIndex=0;
+      entry.setAttribute('role','button');
+      entry.dataset.sha=commit.sha;
+      entry.style.height=h+'px';
       const gutter=Math.max(lane,...edges.map(e=>Math.max(e.from,e.to)));
       item.style.setProperty('--graph-gutter',(x(gutter)+21)+'px');
-      button.title=commit.subject+' · '+commit.author+' · '+commit.sha;
-      button.setAttribute('aria-pressed','false');
+      entry.title=commit.subject+' · '+commit.author+' · '+commit.sha;
+      entry.setAttribute('aria-pressed','false');
       const heading=document.createElement('span');heading.className='row-heading';
       const subject=document.createElement('span');subject.className='subject';subject.textContent=commit.subject;
       heading.append(subject);
@@ -124,9 +126,31 @@ export function mountGraph(state, Alpine, pageSize) {
       const author=document.createElement('span');
       author.className='author';author.textContent=commit.author;
       meta.append(hash,author);
-      button.append(heading,meta);
-      button.onclick=()=>state.inspect(commit,state.paneOrigin('history',commit.sha));
-      item.append(button);
+      entry.append(heading,meta);
+      const inspect = () => state.inspect(commit,state.paneOrigin('history',commit.sha));
+      let pointerStart;
+      entry.addEventListener('pointerdown', event => {
+        if (event.button === 0) pointerStart = {x:event.clientX, y:event.clientY};
+      });
+      entry.addEventListener('click', event => {
+        const moved = pointerStart && (event.clientX !== pointerStart.x || event.clientY !== pointerStart.y);
+        const selection = window.getSelection();
+        if (event.detail && (moved || event.shiftKey || event.detail > 1) &&
+            selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(entry)) return;
+        inspect();
+      });
+      entry.addEventListener('keydown', event => {
+        if (event.key === ' ') event.preventDefault();
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        if (!event.repeat) inspect();
+      });
+      entry.addEventListener('keyup', event => {
+        if (event.key !== ' ') return;
+        event.preventDefault();
+        inspect();
+      });
+      item.append(entry);
       const refs=refsBySha.get(commit.sha);
       if (refs) {
         const referenceButton=document.createElement('button');

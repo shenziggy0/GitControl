@@ -5,7 +5,7 @@ import {
   createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
   ChevronLeft, ChevronRight, ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, Files,
   FileText, FolderGit2, FolderOpen, GitBranch, GitCommitHorizontal, GitCompareArrows,
-  GitGraph, GitPullRequest, History, Layers, LayoutDashboard, ListFilter, MessageSquare, Monitor, Moon, PanelLeft,
+  GitGraph, GitPullRequest, History, Layers, LayoutDashboard, ListFilter, MessageSquare, Monitor, Moon, PanelLeft, PanelRight,
   Plus, RefreshCw, Search, Square, SquareTerminal, Sun, Tag, X
 } from 'lucide';
 import template from './workspace.html?raw';
@@ -26,6 +26,9 @@ let viewEntrance = null;
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const compactLayout = matchMedia('(max-width: 960px)');
+const desktopPanes = ['sidebar', 'editor', 'history'];
+const minimumColumnWidths = [180, 260, 210];
+const columnKeyboardStep = 24;
 const appearanceKey = 'gitcontrol.appearance';
 const groups = [
   {id:'staged', label:'已暂存'}, {id:'unstaged', label:'未暂存'},
@@ -71,9 +74,10 @@ function branchPairs(s) {
 }
 
 Alpine.data('workspace',()=>Object.defineProperties({
-  projects:[], sessions:{}, projectId:null, empty:session(), sidebar:true, projectsOpen:true,
+  projects:[], sessions:{}, projectId:null, empty:session(), projectsOpen:true,
   branchesOpen:true, remotesOpen:false, tagsOpen:false, palette:false, query:'', notice:'',
   pane:'editor', appearance:'system', selectedSearchKey:null, loadingProjects:isTauri(),
+  collapsedPanes:[], columnFractions:[1/3, 1/3, 1/3], columnDrag:null,
   agentOptions:[], selectedAgent:'', scanningAgents:false, switchingAgent:false, lastAgentScan:0,
   agentLoginError:'', agentTerminalMode:false,
   renderAgentMarkdown,
@@ -81,7 +85,22 @@ Alpine.data('workspace',()=>Object.defineProperties({
   get project(){return this.projects.find(p=>p.id===this.projectId)},
   get selectedAgentOption(){return this.agentOptions.find(option=>option.kind===this.selectedAgent);},
   get s(){return this.sessions[this.projectId]||this.empty},
-  get visiblePane(){return compactLayout.matches ? this.pane : 'editor';},
+  get visiblePane() {
+    if (compactLayout.matches) return this.pane;
+    if (this.isPaneShown('editor')) return 'editor';
+    return this.isPaneShown(this.pane) ? this.pane : desktopPanes[this.visibleColumns[0]];
+  },
+  get visibleColumns() {
+    return desktopPanes.flatMap((pane, index) => this.isPaneShown(pane) ? [index] : []);
+  },
+  get visibleColumnTotal() {
+    return this.visibleColumns.reduce((total, index) => total + this.columnFractions[index], 0);
+  },
+  get columnTracks() {
+    const total = this.visibleColumnTotal;
+    const tracks = this.visibleColumns.map(index => `minmax(0, ${this.columnFractions[index] / total}fr)`);
+    return { '--pane-tracks': tracks.join(' var(--divider-width) ') };
+  },
   get active(){return this.s.repo?.kind==='git'&&!this.s.error},
   get discoveryText(){
     const scan=this.s.discovery;
@@ -233,10 +252,12 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
     }
     mountGraph(this,Alpine,PAGE_SIZE);
+    window.addEventListener('blur', () => this.stopColumnDrag());
     compactLayout.addEventListener('change', event => {
+      this.stopColumnDrag();
       const right = this.s.rightDiff;
       this.compactWorkbench = event.matches;
-      if (event.matches && right && this.s.view==='status') {
+      if (event.matches && right && this.isPaneShown('history') && this.s.view==='status') {
         this.s.rightDiff = null;
         const detail = this.openDetail(right);
         if (detail?.pending) this.loadDiff(detail);
@@ -272,7 +293,8 @@ Alpine.data('workspace',()=>Object.defineProperties({
     const editorWasVisible=this.visiblePane==='editor';
     if (editorWasVisible && pane!=='editor') this.rememberEditorScroll();
     this.pane=pane;
-    if (pane!=='editor' || !compactLayout.matches) return;
+    if (!compactLayout.matches) this.setDesktopPane(pane, true);
+    if (pane!=='editor' || (!compactLayout.matches && editorWasVisible)) return;
     const s=this.s, view=s.view, detail=this.detailView;
     this.$nextTick(()=>{
       if (this.s!==s || this.pane!=='editor' || this.palette) return;
@@ -284,6 +306,82 @@ Alpine.data('workspace',()=>Object.defineProperties({
     });
   },
   report(error){this.notice=String(error);},
+  isPaneShown(pane) {
+    return !this.collapsedPanes.includes(pane);
+  },
+  setDesktopPane(pane, shown) {
+    if (shown === this.isPaneShown(pane) || (!shown && this.visibleColumns.length === 1)) return;
+    this.stopColumnDrag();
+    if (pane === 'editor' && !shown) this.rememberEditorScroll();
+    this.collapsedPanes = shown
+      ? this.collapsedPanes.filter(name => name !== pane)
+      : this.collapsedPanes.concat(pane);
+  },
+  toggleDesktopPane(pane) {
+    this.setDesktopPane(pane, !this.isPaneShown(pane));
+  },
+  nextVisibleColumn(index) {
+    return this.visibleColumns.find(column => column > index);
+  },
+  columnPercent(index) {
+    return Math.round(100 * this.columnFractions[index] / this.visibleColumnTotal);
+  },
+  columnSpace(divider) {
+    return divider.parentElement.clientWidth - divider.offsetWidth * (this.visibleColumns.length - 1);
+  },
+  resizeColumns(index, original, distance, width) {
+    const nextIndex = this.nextVisibleColumn(index);
+    const visibleTotal = this.visibleColumnTotal;
+    const pairTotal = original[index] + original[nextIndex];
+    // A smaller window may already put a column below its drag limit.
+    // Let it grow from that width without snapping on the first movement.
+    const minimum = position => Math.min(original[position], minimumColumnWidths[position] * visibleTotal / width);
+    const first = Math.max(minimum(index), Math.min(pairTotal - minimum(nextIndex),
+      original[index] + distance * visibleTotal / width));
+    const next = original.slice();
+    next[index] = first;
+    next[nextIndex] = pairTotal - first;
+    this.columnFractions = next;
+  },
+  startColumnDrag(event, index) {
+    if (event.button !== 0 || compactLayout.matches || this.columnDrag) return;
+    const divider = event.currentTarget;
+    const width = this.columnSpace(divider);
+    if (width <= 0) return;
+    event.preventDefault();
+    divider.focus({preventScroll:true});
+    divider.setPointerCapture(event.pointerId);
+    divider.setAttribute('data-dragging', '');
+    this.columnDrag = {
+      divider, pointerId:event.pointerId, index, startX:event.clientX,
+      width, original:this.columnFractions.slice(),
+    };
+  },
+  moveColumnDrag(event) {
+    const drag = this.columnDrag;
+    if (drag?.pointerId !== event.pointerId) return;
+    if (!(event.buttons & 1)) {
+      this.stopColumnDrag(event);
+      return;
+    }
+    this.resizeColumns(drag.index, drag.original, event.clientX - drag.startX, drag.width);
+  },
+  stopColumnDrag(event) {
+    const drag = this.columnDrag;
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+    this.columnDrag = null;
+    drag.divider.removeAttribute('data-dragging');
+    if (drag.divider.hasPointerCapture(drag.pointerId)) drag.divider.releasePointerCapture(drag.pointerId);
+  },
+  resizeColumnWithKey(event, index) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const width = this.columnSpace(event.currentTarget);
+    if (compactLayout.matches || width <= 0) return;
+    event.preventDefault();
+    this.stopColumnDrag();
+    const distance = event.key === 'ArrowLeft' ? -columnKeyboardStep : columnKeyboardStep;
+    this.resizeColumns(index, this.columnFractions, distance, width);
+  },
   short(oid){return oid?.slice(0,7)||'';},
   trackingText(branch){
     if(!branch)return this.s.repo?.head?'':'空仓库';
@@ -316,7 +414,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     if (!this.projects.some(item=>item.id===project.id)) this.projects.push(project);
   },
   async selectProject(id,focusTerminal=true){
-    this.goPane('editor');
+    if (compactLayout.matches) this.goPane('editor');
     this.notice='';
     if(!this.sessions[id])this.sessions[id]=session();
     this.selectionVersion++;
@@ -541,7 +639,6 @@ Alpine.data('workspace',()=>Object.defineProperties({
   restorePane(origin){
     const s=this.s;
     const {pane}=origin;
-    if (pane==='sidebar') this.sidebar=true;
     this.goPane(pane);
     let sha=null;
     if (origin.scope!=null) {
@@ -674,6 +771,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     const next = {view:'diff', key, title:file.path, label, file:{...file}, oid:oid??null,
       head:this.s.repo?.head??null, pending:true, patch:null, error:'', raw:false, lookup:null};
     if (!oid && !this.compactWorkbench && this.s.view==='status') {
+      this.setDesktopPane('history', true);
       this.s.rightDiff=next;
       await this.loadDiff(this.s.rightDiff);
       return;
@@ -804,7 +902,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
   },
   toggleTerminal(){
     if(!this.project)return;
-    const offscreen=compactLayout.matches&&this.pane!=='editor';
+    const offscreen=this.visiblePane!=='editor';
     this.goPane('editor');
     this.s.term=offscreen||!this.s.term;
     this.$nextTick(()=>this.syncTerminal());
@@ -813,7 +911,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
   syncTerminal(stealFocus=true){
     const id=this.projectId;
     showTerminal(id,this.s.term,this.$refs.terminals,error=>this.report(error),
-      ()=>stealFocus&&this.projectId===id&&this.s.term&&!this.palette&&(!compactLayout.matches||this.pane==='editor'));
+      ()=>stealFocus&&this.projectId===id&&this.s.term&&!this.palette&&this.visiblePane==='editor');
   },
   async closeTerminal(){this.s.term=false;try{await closeTerminal(this.projectId);}catch(error){this.report(error);}},
   async discoverAgents(){
@@ -921,7 +1019,7 @@ createIcons({
     ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronLeft, ChevronRight,
     ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, Files, FileText, FolderGit2, FolderOpen,
     GitBranch, GitCommitHorizontal, GitCompareArrows, GitGraph, GitPullRequest, History, Layers, LayoutDashboard,
-    ListFilter, MessageSquare, Monitor, Moon, PanelLeft, Plus, RefreshCw, Search,
+    ListFilter, MessageSquare, Monitor, Moon, PanelLeft, PanelRight, Plus, RefreshCw, Search,
     Square, SquareTerminal, Sun, Tag, X
   }
 });

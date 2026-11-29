@@ -1,7 +1,17 @@
 <header class="titlebar glass" data-tauri-drag-region="deep">
   <div class="identity">
     <span class="app-name"><span class="brand-mark" aria-hidden="true"></span>GitControl</span>
-    <button class="sidebar-toggle icon-button" title="切换项目侧栏" aria-label="切换项目侧栏" @click="sidebar=!sidebar" :aria-expanded="sidebar" aria-controls="project-sidebar"><i data-lucide="panel-left"></i></button>
+    <div class="pane-toggles" role="group" aria-label="工作空间布局">
+      <button class="icon-button" aria-controls="project-sidebar" :aria-expanded="isPaneShown('sidebar')"
+        :aria-disabled="visibleColumns.length===1 && isPaneShown('sidebar')"
+        :title="(isPaneShown('sidebar')?'收起':'展开')+'资源管理器'" @click="toggleDesktopPane('sidebar')"><i data-lucide="panel-left"></i></button>
+      <button class="icon-button" aria-controls="workspace-editor" :aria-expanded="isPaneShown('editor')"
+        :aria-disabled="visibleColumns.length===1 && isPaneShown('editor')"
+        :title="(isPaneShown('editor')?'收起':'展开')+'工作台'" @click="toggleDesktopPane('editor')"><i data-lucide="layout-dashboard"></i></button>
+      <button class="icon-button" aria-controls="workspace-history" :aria-expanded="isPaneShown('history')"
+        :aria-disabled="visibleColumns.length===1 && isPaneShown('history')"
+        :title="(isPaneShown('history')?'收起':'展开')+'右栏'" @click="toggleDesktopPane('history')"><i data-lucide="panel-right"></i></button>
+    </div>
   </div>
   <div class="window-location" :title="project?.path"><i data-lucide="layers"></i>工作空间<span x-show="project">/</span><b x-text="project?.name"></b></div>
   <button class="commandbox" @click="openSearch($el)" x-ref="launch" title="搜索项目、分支或提交（⌘P）" aria-label="搜索项目、分支或提交"><i data-lucide="search"></i><span>搜索项目、分支或提交</span><kbd>⌘ P</kbd></button>
@@ -10,8 +20,10 @@
     <button id="term" title="切换终端" aria-label="切换终端" :disabled="!project" :aria-pressed="s.term" @click="toggleTerminal()"><i data-lucide="square-terminal"></i><span>终端</span></button>
   </div>
 </header>
-<div class="shell" :class="{'noside':!sidebar}" :data-pane="pane">
-  <aside class="sidebar" id="project-sidebar" x-ref="projectSidebar" aria-label="资源管理器">
+<div class="shell" :data-pane="pane" :style="columnTracks"
+  @pointermove="moveColumnDrag($event)" @pointerup="stopColumnDrag($event)"
+  @pointercancel="stopColumnDrag($event)" @lostpointercapture="stopColumnDrag($event)">
+  <aside class="sidebar" id="project-sidebar" x-ref="projectSidebar" aria-label="资源管理器" :class="{'desktop-hidden':!isPaneShown('sidebar')}">
     <header class="sidehead"><h2>资源管理器</h2><button class="icon-button add-project" x-ref="addProject" aria-label="添加项目" title="添加项目" @click="addProject()"><i data-lucide="plus"></i></button></header>
     <div class="side-scroll">
     <button class="side-link" :aria-current="s.view==='status'?'page':false" @click="goPane('editor'); showStatus()"><i data-lucide="layout-dashboard"></i>工作台</button>
@@ -71,7 +83,11 @@
       </div>
     </div>
   </aside>
-  <main class="editor" :class="{'has-project':!!project}" x-ref="editor" tabindex="-1">
+  <div class="pane-divider" role="separator" tabindex="0" aria-orientation="vertical"
+    :class="{'desktop-hidden':!isPaneShown('sidebar') || nextVisibleColumn(0)==null}"
+    aria-label="调整资源管理器宽度" aria-controls="project-sidebar" :aria-valuenow="columnPercent(0)"
+    @pointerdown="startColumnDrag($event,0)" @keydown="resizeColumnWithKey($event,0)"></div>
+  <main class="editor" id="workspace-editor" :class="{'has-project':!!project, 'desktop-hidden':!isPaneShown('editor')}" x-ref="editor" tabindex="-1">
     <div class="page-bar">
       <h1 x-text="s.view==='status' ? '工作台' : s.view==='chat' ? 'Agent 问答' : s.view==='diff' ? '文件差异' : s.view==='branch' ? '分支详情' : '提交详情'"></h1>
       <div class="page-actions inline-actions" x-show="active&&s.view==='status'">
@@ -321,7 +337,11 @@
       <div class="terminal-stack" x-ref="terminals" x-show="s.term"></div>
     </section>
   </main>
-  <section class="history" :aria-label="rightPreview?'文件差异预览':'提交图'">
+  <div class="pane-divider" role="separator" tabindex="0" aria-orientation="vertical"
+    :class="{'desktop-hidden':!isPaneShown('editor') || !isPaneShown('history')}"
+    aria-label="调整工作台宽度" aria-controls="workspace-editor" :aria-valuenow="columnPercent(1)"
+    @pointerdown="startColumnDrag($event,1)" @keydown="resizeColumnWithKey($event,1)"></div>
+  <section class="history" id="workspace-history" :aria-label="rightPreview?'文件差异预览':'提交图'" :class="{'desktop-hidden':!isPaneShown('history')}">
     <div class="right-preview" x-show="rightPreview"><!-- side-diff --></div>
     <div class="history-content" x-show="!rightPreview"><header class="historyhead"><i data-lucide="git-graph"></i><h2>提交图</h2><span class="count" x-show="active" x-text="history.length+' 条'"></span></header>
     <div class="graphscope" x-show="active"><label class="scope-control"><i data-lucide="list-filter"></i><select x-ref="historyScope" aria-label="提交图分支范围" x-model="s.scope" @change="scopeChanged()">
