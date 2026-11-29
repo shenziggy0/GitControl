@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src/ui/assets/brand-mark.png" width="96" alt="GitControl Logo">
+</p>
+
 # GitControl
 
 **一个面向 macOS 的桌面 Git 工作台。** 在一个窗口里检查工作区改动、追踪本地与远端分支、审阅提交差异，并在确认后推送代码。
