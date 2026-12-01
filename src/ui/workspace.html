@@ -34,7 +34,7 @@
       <template x-for="group in projectGroups" :key="group.project.id">
         <div>
           <div class="project-row">
-            <button class="project tree" @click="selectProject(group.project.id)" :title="group.project.path" :aria-current="group.project.id===projectId?'page':false"><i data-lucide="folder-git-2"></i><span x-text="group.project.name"></span><em x-text="group.discovered!=null ? '发现 '+group.discovered+' 个仓库' : sessions[group.project.id]?.repo?.branch || ''"></em></button>
+            <button class="project tree" @click="selectProject(group.project.id)" :title="group.project.path" :aria-current="group.project.id===projectId?'page':false"><i data-lucide="folder-git-2"></i><span x-text="group.project.name"></span><span class="side-badge" x-show="projectFileCount(group.project.id)" x-text="projectFileCount(group.project.id)+' 改动'"></span><span class="side-badge sync" x-show="projectAhead(group.project.id)" x-text="'↑'+projectAhead(group.project.id)"></span><em x-text="group.discovered!=null ? '发现 '+group.discovered+' 个仓库' : sessions[group.project.id]?.repo?.branch || ''"></em></button>
             <button class="remove-project" :aria-label="'移除 '+group.project.name" title="从列表移除项目" @click="removeProject(group.project.id)"><i data-lucide="x"></i></button>
           </div>
           <div class="child-projects" x-show="group.children.length">
@@ -42,7 +42,7 @@
             <div x-show="sessions[group.project.id]?.childrenOpen">
               <template x-for="child in group.children" :key="child.path">
                 <div class="project-row">
-                  <button class="project tree child-tree" @click="openChild(group.project.id,child.candidate.relativePath)" :disabled="openingChild" :title="child.path" :aria-current="child.project?.id===projectId?'page':false"><i data-lucide="folder-git-2"></i><span x-text="child.candidate.relativePath"></span><em x-text="sessions[child.project?.id]?.repo?.branch||''"></em></button>
+                  <button class="project tree child-tree" @click="openChild(group.project.id,child.candidate.relativePath)" :disabled="openingChild" :title="child.path" :aria-current="child.project?.id===projectId?'page':false"><i data-lucide="folder-git-2"></i><span x-text="child.candidate.relativePath"></span><span class="side-badge" x-show="child.project&&projectFileCount(child.project.id)" x-text="projectFileCount(child.project.id)+' 改动'"></span><span class="side-badge sync" x-show="child.project&&projectAhead(child.project.id)" x-text="'↑'+projectAhead(child.project.id)"></span><em x-text="sessions[child.project?.id]?.repo?.branch||''"></em></button>
                   <button class="remove-project" x-show="child.project" :aria-label="'移除 '+child.candidate.relativePath" title="从列表移除项目" @click="removeProject(child.project.id)"><i data-lucide="x"></i></button>
                 </div>
               </template>
@@ -53,7 +53,7 @@
       <p class="side-empty" x-show="!projects.length">尚未添加项目</p>
     </div>
     <div x-show="active"><button class="group" @click="branchesOpen=!branchesOpen" :aria-expanded="branchesOpen">本地分支 <small x-text="s.repo?.local.length"></small><i data-lucide="chevron-right"></i></button>
-    <div x-show="branchesOpen"><template x-for="b in s.repo?.local||[]" :key="b.name"><button class="tree branch" :data-branch-key="'local/'+b.name" :title="b.name" :aria-current="s.view==='branch'&&!detailView?.branch?.cloud&&detailView?.branch?.name===b.name?'page':false" @click="branchView(b,false,paneOrigin('sidebar',$el.dataset.branchKey))"><i data-lucide="git-branch"></i><span x-text="b.name"></span><em class="head-label" x-show="b.name===s.repo?.branch">HEAD</em></button></template></div>
+    <div x-show="branchesOpen"><template x-for="b in s.repo?.local||[]" :key="b.name"><button class="tree branch" :data-branch-key="'local/'+b.name" :title="b.name" :aria-current="s.view==='branch'&&!detailView?.branch?.cloud&&detailView?.branch?.name===b.name?'page':false" @click="branchView(b,false,paneOrigin('sidebar',$el.dataset.branchKey))"><i data-lucide="git-branch"></i><span x-text="b.name"></span><em class="head-label" x-show="b.name===s.repo?.branch">HEAD</em><span class="side-badge sync" x-show="syncBadgeText(b.name)" x-text="syncBadgeText(b.name)"></span></button></template></div>
     <button class="group" @click="remotesOpen=!remotesOpen" :aria-expanded="remotesOpen">云端分支 <small aria-live="polite" x-text="cloudCountText"></small><i data-lucide="chevron-right"></i></button>
     <div x-show="remotesOpen">
       <template x-for="remote in remoteChecks" :key="remote.name">
@@ -117,32 +117,27 @@
     </div>
     <div class="buffer" data-view="status" :hidden="s.view!=='status'">
       <div x-show="active">
-        <section class="branch-summary" aria-label="当前分支概览">
-          <div class="branch-overview">
-            <span class="branch-symbol" aria-hidden="true"><i data-lucide="git-branch"></i></span>
-            <div class="branch-heading">
-              <div class="eyebrow">当前分支</div>
-              <h2 x-text="s.repo?.branch||(s.repo?.head?'分离 HEAD':'尚无提交')"></h2>
-            </div>
-            <button class="headref" x-show="s.repo?.head" :disabled="s.graphBusy"
-              @click="locate(s.repo.head,true)" :title="'在提交图定位 HEAD · '+s.repo?.head"
-              :aria-label="'在提交图定位 HEAD '+short(s.repo?.head)">
-              <i data-lucide="git-commit-horizontal"></i><code x-text="short(s.repo?.head)"></code>
-            </button>
-            <div class="tracking" x-show="current||!s.repo?.head">
-              <span x-show="current?.upstream" class="upstream"><i data-lucide="git-pull-request"></i><code x-text="current?.upstream"></code></span>
-              <span x-text="trackingText(current)"></span>
-            </div>
+        <section class="branch-strip" aria-label="当前分支概览">
+          <span class="branch-symbol" aria-hidden="true"><i data-lucide="git-branch"></i></span>
+          <div class="branch-heading">
+            <div class="eyebrow">当前分支</div>
+            <h2 x-text="s.repo?.branch||(s.repo?.head?'分离 HEAD':'尚无提交')"></h2>
           </div>
-          <div class="facts" role="group" aria-label="工作区与远端状态">
-            <div class="metric"><span class="metric-label"><i data-lucide="files"></i>改动文件</span><b x-text="fileCount"></b></div>
-            <div class="metric sync-state" x-show="syncStatus"><span class="metric-label"><i data-lucide="cloud"></i>远端状态</span><span x-text="syncStatus"></span></div>
-            <button class="metric fact-control" x-show="!syncStatus" @click="openSync(true)" :aria-label="'查看 '+current?.counts?.[0]+' 次待推送提交'">
-              <span class="metric-label"><i data-lucide="arrow-up-from-line"></i>待推送</span><span class="metric-value"><b x-text="current?.counts?.[0]"></b><i data-lucide="chevron-right"></i></span>
-            </button>
-            <button class="metric fact-control" x-show="!syncStatus" @click="openSync(false)" :aria-label="'查看 '+current?.counts?.[1]+' 次待拉取提交'">
-              <span class="metric-label"><i data-lucide="arrow-down-to-line"></i>待拉取</span><span class="metric-value"><b x-text="current?.counts?.[1]"></b><i data-lucide="chevron-right"></i></span>
-            </button>
+          <button class="headref" x-show="s.repo?.head" :disabled="s.graphBusy"
+            @click="locate(s.repo.head,true)" :title="'在提交图定位 HEAD · '+s.repo?.head"
+            :aria-label="'在提交图定位 HEAD '+short(s.repo?.head)">
+            <i data-lucide="git-commit-horizontal"></i><code x-text="short(s.repo?.head)"></code>
+          </button>
+          <div class="tracking" x-show="current||!s.repo?.head">
+            <span x-show="current?.upstream" class="upstream"><i data-lucide="git-pull-request"></i><code x-text="current?.upstream"></code></span>
+            <span x-text="trackingText(current)"></span>
+          </div>
+          <span class="strip-sep" aria-hidden="true"></span>
+          <div class="strip-stats" role="group" aria-label="工作区与远端状态">
+            <span class="strip-stat"><i data-lucide="files"></i>改动<b x-text="fileCount"></b></span>
+            <span class="strip-stat" x-show="syncStatus"><i data-lucide="cloud"></i><span x-text="syncStatus"></span></span>
+            <button class="strip-stat strip-action" x-show="!syncStatus" @click="openSync(true)" :aria-label="'查看 '+current?.counts?.[0]+' 次待推送提交'"><i data-lucide="arrow-up-from-line"></i>待推送<b x-text="current?.counts?.[0]"></b><i data-lucide="chevron-right"></i></button>
+            <button class="strip-stat strip-action" x-show="!syncStatus" @click="openSync(false)" :aria-label="'查看 '+current?.counts?.[1]+' 次待拉取提交'"><i data-lucide="arrow-down-to-line"></i>待拉取<b x-text="current?.counts?.[1]"></b><i data-lucide="chevron-right"></i></button>
           </div>
         </section>
         <section class="change" x-ref="changes" tabindex="-1"><div class="caption"><h2><i data-lucide="file-diff"></i>工作区更改</h2><span class="count" x-text="s.selected.length?'已选 '+selectedText:fileCount+' 个文件'"></span></div>
@@ -158,15 +153,6 @@
               <span class="change-code" :data-code="file.code" x-text="file.code"></span>
             </div></template>
           </div></template>
-          <form class="commit-form" @submit.prevent="submitSelected()" x-show="s.selected.length||s.commitDraft">
-            <label for="commit-message">提交说明</label>
-            <input id="commit-message" x-model="s.commitDraft" :disabled="s.commitBusy" placeholder="用中文写一句这次改了什么">
-            <div class="inline-actions">
-              <button class="primary" type="submit" :disabled="s.commitBusy||s.commitUncertain||!s.selected.length||!s.commitDraft.trim()" x-text="s.commitBusy?'正在提交…':'提交 '+selectedText"></button>
-              <button class="prompt" type="button" @click="suggestCommitMessage()" :disabled="s.commitBusy||!!s.running||!s.selected.length||selectedAgentOption?.questions===false">用 Agent 生成说明</button>
-              <button class="prompt" type="button" x-show="s.running" @click="cancel()">停止生成</button>
-            </div>
-          </form>
           <p role="alert" class="workbench-error" x-show="s.commitError" x-text="s.commitError"></p>
           <p role="status" x-show="s.lastCommit">已提交 <button class="sha-link" @click="openCommitOid(s.lastCommit)" x-text="short(s.lastCommit)"></button></p>
           <button class="prompt" x-show="s.commitUncertain" @click="recheckCommit()">重新核对历史</button>
@@ -224,7 +210,7 @@
             </div>
           </template>
         </section>
-        <section class="compare"><div class="caption"><h2><i data-lucide="git-compare-arrows"></i>分支位置</h2><span>点击提交号定位</span></div>
+        <section class="compare flat"><div class="caption"><h2><i data-lucide="git-compare-arrows"></i>分支位置</h2><span>点击提交号定位</span></div>
           <table><thead><tr><th scope="col">分支</th><th scope="col">本地</th><th scope="col">云端</th></tr></thead><tbody>
           <template x-for="pair in pairs" :key="pair.key"><tr :class="{'diverged':pair.local&&pair.remote&&pair.local.oid!==pair.remote.oid}">
             <th scope="row" :title="pair.name"><span x-text="pair.name"></span></th>
@@ -235,7 +221,7 @@
           <details class="stale" x-show="stale.length"><summary x-text="'本机保留的过期远端引用（'+stale.length+'）'"></summary>
           <template x-for="r in stale" :key="r.name"><div><span x-text="r.name"></span><code x-text="short(r.oid)"></code></div></template></details>
         </section>
-        <section class="recent" x-show="headCommit"><div class="caption"><h2><i data-lucide="git-commit-horizontal"></i>最近提交</h2><button @click="inspect(headCommit)" title="查看提交详情"><i data-lucide="git-commit-horizontal"></i><code x-text="short(headCommit?.sha)"></code><i data-lucide="arrow-up-right"></i></button></div>
+        <section class="recent flat" x-show="headCommit"><div class="caption"><h2><i data-lucide="git-commit-horizontal"></i>最近提交</h2><button @click="inspect(headCommit)" title="查看提交详情"><i data-lucide="git-commit-horizontal"></i><code x-text="short(headCommit?.sha)"></code><i data-lucide="arrow-up-right"></i></button></div>
           <p class="subject-full" x-text="headCommit?.subject"></p><div class="authorline" x-text="headCommit ? headCommit.author+' · '+headCommit.date : ''"></div>
           <p class="authorline" x-show="!s.headFiles" x-text="s.headFilesError?'无法读取改动文件，请刷新后重试。':'正在读取改动文件…'"></p>
           <p class="authorline" x-show="s.headFiles?.length===0">本次提交无文件改动</p>
@@ -283,6 +269,16 @@
         </section>
       </div>
     </div>
+    <form class="commit-bar" @submit.prevent="submitSelected()" x-show="active&&s.view==='status'">
+      <i data-lucide="git-commit-horizontal" aria-hidden="true"></i>
+      <input id="commit-message" x-model="s.commitDraft" :disabled="s.commitBusy" placeholder="用中文写一句这次改了什么" aria-label="提交说明">
+      <button class="prompt" type="button" @click="suggestCommitMessage()" :disabled="s.commitBusy||!!s.running||!s.selected.length||selectedAgentOption?.questions===false">用 Agent 生成说明</button>
+      <button class="prompt" type="button" x-show="s.running" @click="cancel()">停止生成</button>
+      <button class="primary" type="submit" :disabled="s.commitBusy||s.commitUncertain||!s.selected.length||!s.commitDraft.trim()" x-text="s.commitBusy?'正在提交…':'提交 '+selectedText"></button>
+      <span class="commit-bar-sep" aria-hidden="true"></span>
+      <button class="commit-bar-count" type="button" @click="openSync(true)" :disabled="!current?.counts" x-show="!syncStatus" :aria-label="'查看 '+current?.counts?.[0]+' 次待推送提交'"><span>待推送</span><b x-text="current?.counts?.[0]"></b></button>
+      <button class="primary" type="button" @click="openSync(true)" :disabled="!current?.counts?.[0]||s.sync?.busy" x-show="!syncStatus">推送</button>
+    </form>
     <div class="buffer" data-view="commit" :hidden="s.view!=='commit'">
       <div class="detail-heading">
         <div class="buffer-heading"><i data-lucide="git-commit-horizontal"></i><h1 x-text="detailView?.commit?.subject"></h1></div>
@@ -400,3 +396,4 @@
     <p class="field-error" role="alert" x-show="agentLoginError" x-text="agentLoginError"></p>
   </section>
 </dialog>
+

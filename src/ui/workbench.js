@@ -60,6 +60,26 @@ export function workbench(compactLayout) {
           : summary.ahead + ' 次待推送 · 按本地记录';
       return [summary.branch || '分离 HEAD', summary.files + ' 个改动文件', sync].join(' · ');
     },
+    /* Demo 01：侧栏徽章。只读已加载会话的数据，未打开过的项目返回 0，徽章自动隐藏。 */
+    projectFileCount(id) {
+      const files = this.sessions[id]?.repo?.files;
+      if (!files) return 0;
+      return new Set(files.map(file => file.path)).size;
+    },
+    projectAhead(id) {
+      const session = this.sessions[id];
+      const branch = session?.repo?.branch;
+      const counts = branch ? session?.counts?.[branch] : null;
+      return counts ? counts[0] || 0 : 0;
+    },
+    syncBadgeText(name) {
+      const counts = this.s.counts?.[name];
+      if (!counts) return '';
+      const parts = [];
+      if (counts[0]) parts.push('↑' + counts[0]);
+      if (counts[1]) parts.push('↓' + counts[1]);
+      return parts.join(' ');
+    },
     shortDate(timestamp) {
       return timestamp == null ? '' : new Date(timestamp * 1000).toLocaleString('zh-CN', {hour12:false});
     },
@@ -398,3 +418,4 @@ export function workbench(compactLayout) {
     }
   };
 }
+

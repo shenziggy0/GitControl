@@ -105,7 +105,7 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
 .side-link[aria-current=page] { background: var(--surface); color: var(--ink); font-weight: 600; }
 .side-link kbd { font-size: 10px; }
 .side-divider { margin: 14px 8px 6px; height: 1px; background: var(--line); }
-.group { min-height: 28px; margin-top: 14px; padding: 3px 8px; color: var(--secondary); font-size: 12px; font-weight: 650; }
+.group { min-height: 28px; margin-top: 14px; padding: 3px 8px; color: var(--secondary); font-size: 13px; font-weight: 700; }
 .group small { min-width: 0; margin-left: auto; color: var(--secondary); font-size: 11px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group .lucide { width: 13px; height: 13px; transition: transform 200ms var(--ease); }
 .group[aria-expanded=true] .lucide { transform: rotate(90deg); }
@@ -118,6 +118,10 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
 .tree.branch .lucide { color: var(--teal); }
 .tree.branch .lucide-cloud { color: var(--violet); }
 .tree .head-label { flex: none; padding: 2px 5px; border-radius: 5px; background: var(--teal-well); color: var(--teal); font-size: 9px; letter-spacing: .04em; }
+/* Demo 01：侧栏状态徽章（改动数 / 领先落后数）。 */
+.tree .side-badge { flex: none; overflow: visible; text-overflow: clip; }
+.side-badge { display: inline-flex; align-items: center; flex: none; min-height: 18px; padding: 1px 7px; border-radius: 20px; background: var(--subtle); color: var(--secondary); font: 600 10.5px/1.6 var(--sans); white-space: nowrap; }
+.side-badge.sync { background: var(--accent-soft); color: var(--link); }
 .project-row { position: relative; }
 .project-row > .tree { padding-right: 27px; }
 .project-row .tree em { max-width: 38%; }
@@ -175,33 +179,32 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
 .buffer, .chatpane { flex: 1; min-height: 0; }
 .buffer { overflow: auto; overscroll-behavior: contain; padding: 1px var(--gutter) 16px; }
 
-.branch-summary { padding: 18px 18px 0; margin-bottom: 16px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }
-.branch-overview { display: grid; grid-template-columns: auto minmax(0,auto) auto minmax(min(28%,180px),1fr); align-items: center; gap: 10px; }
-.branch-symbol { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--accent-soft); color: var(--link); }
-.branch-symbol .lucide { width: 23px; height: 23px; stroke-width: 1.85; }
+/* Demo 01：分支概览由卡片改为扁平状态条；大数字指标改为行内小字，推送动作移到常驻提交栏。 */
+.branch-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 6px 2px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.branch-symbol { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 9px; background: var(--accent-soft); color: var(--link); }
+.branch-symbol .lucide { width: 19px; height: 19px; stroke-width: 1.85; }
 .branch-heading { min-width: 0; }
 .eyebrow { display: flex; align-items: center; gap: 6px; font: 500 12px/1.45 var(--sans); color: var(--secondary); }
-.branch-heading h2 { margin-top: 2px; font: 600 19px/1.25 var(--mono); letter-spacing: -.035em; overflow-wrap: anywhere; }
-.headref { justify-self: start; display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 8px; flex: none; border-radius: 8px; background: var(--subtle); color: var(--ink-2); font-size: 11px; }
+.branch-heading h2 { margin-top: 1px; font: 600 17px/1.25 var(--mono); letter-spacing: -.035em; overflow-wrap: anywhere; }
+.headref { display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 8px; flex: none; border-radius: 8px; background: var(--subtle); color: var(--ink-2); font-size: 11px; }
 .headref .lucide, .upstream .lucide { width: 14px; height: 14px; }
 .tracking, .upstream { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tracking { justify-self: end; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; color: var(--secondary); font-size: 12px; }
+.tracking { color: var(--secondary); font-size: 12px; }
 .upstream { overflow-wrap: anywhere; }
-.facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 14px; border-top: 1px solid var(--line); }
-.metric { position: relative; display: grid; align-content: start; justify-items: start; gap: 5px; margin-block: 8px; padding: 4px 12px; min-width: 0; text-align: left; }
-.metric:first-child { padding-left: 0; }
-.metric + .metric::before { content: ""; position: absolute; inset: 5px auto 5px -1px; width: 1px; background: var(--line); }
-.metric-label, .metric-value { display: inline-flex; align-items: center; gap: 6px; }
-.metric-label { color: var(--secondary); font-size: 12px; }
-.metric-label .lucide, .metric-value .lucide { width: 14px; height: 14px; }
-.metric b { font: 600 22px/1.2 var(--sans); letter-spacing: -.035em; }
-.metric-value .lucide { color: var(--secondary); }
-.metric-value { color: var(--link); }
-.sync-state { grid-column: span 2; }
+.strip-sep { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--line-strong); }
+.strip-stats { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; margin-left: auto; }
+.strip-stat { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 2px 4px; color: var(--secondary); font-size: 12px; white-space: nowrap; }
+.strip-stat .lucide { width: 14px; height: 14px; }
+.strip-stat b { color: var(--ink); font-weight: 650; }
+.strip-action { border-radius: 8px; }
+.strip-action b { color: var(--link); }
+.strip-action .lucide { color: var(--secondary); }
 .change, .compare, .recent, .detail-heading, .folder-discovery, .chatpane, .patch {
   min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
 }
 .change, .compare, .recent, .detail-heading, .folder-discovery { margin-bottom: 12px; padding: 15px 17px; }
+/* Demo 01：分支位置 / 最近提交降为扁平次级区块，工作区更改是唯一主卡片。 */
+.compare.flat, .recent.flat { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; padding: 14px 2px 15px; }
 .caption { justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
 .caption h2 { font-size: 14px; font-weight: 600; }
 .caption h2 .lucide { width: 16px; height: 16px; color: var(--secondary); }
@@ -212,7 +215,7 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
 .change p { margin-top: 12px; color: var(--secondary); font-size: 13px; }
 .change .clean-state { display: flex; align-items: center; gap: 7px; color: var(--teal); }
 .change-group { margin-top: 11px; }
-.change-group h3 { margin: 0 0 3px; padding: 4px 8px; background: var(--subtle); border-radius: 6px; color: var(--secondary); font-size: 12px; font-weight: 580; }
+.change-group h3 { margin: 0 0 3px; padding: 4px 8px; background: var(--subtle); border-radius: 6px; color: var(--secondary); font-size: 13px; font-weight: 650; }
 .filerow, .filehead { gap: 9px; padding: 5px 0; min-height: 33px; border-bottom: 1px solid var(--line); }
 .filerow:last-child, .filehead:last-child { border-bottom: 0; }
 .filerow .lucide, .filehead .lucide { width: 15px; height: 15px; color: var(--secondary); }
@@ -466,9 +469,8 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
   .app-name { gap: 5px; }
   .commandbox, .layout-actions button { width: 32px; height: 32px; padding: 0; justify-content: center; }
   .layout-actions { padding-left: 5px; gap: 2px; }
-  .branch-summary { padding: 14px 12px 0; }
-  .branch-overview { grid-template-columns: auto minmax(0,1fr) auto; }
-  .tracking { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; gap: 4px 10px; justify-self: start; text-align: left; }
+  .branch-strip { padding: 4px 0 10px; }
+  .strip-stats { flex-basis: 100%; margin-left: 0; }
   .change, .compare, .recent { padding: 12px; }
   .compare th, .compare td { padding-inline: 4px; }
   .compare th:first-child { width: 39%; }
@@ -497,9 +499,16 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
 }
 
 /* Worktree operations and file previews */
-.commit-form { display: grid; gap: 8px; margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--line); }
-.commit-form label, .authorline { overflow-wrap: anywhere; }
-:is(.commit-form, .snapshot-form) input { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--subtle); padding: 8px 10px; }
+/* Demo 01：常驻提交栏，固定在工作台底部（终端上方）。提交与推送的原有处理函数不变。 */
+.commit-bar { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; padding: 9px var(--gutter); border-top: 1px solid var(--line-strong); background: var(--surface); }
+.commit-bar > .lucide { width: 17px; height: 17px; color: var(--secondary); }
+.commit-bar input { flex: 1 1 180px; min-width: 0; min-height: 34px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--subtle); }
+.commit-bar input:focus { outline: none; border-color: var(--link); }
+.commit-bar-sep { flex: none; width: 1px; height: 20px; background: var(--line-strong); }
+.commit-bar-count { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 8px; color: var(--secondary); font-size: 12px; }
+.commit-bar-count b { color: var(--link); font-weight: 650; }
+.authorline { overflow-wrap: anywhere; }
+.snapshot-form input { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--subtle); padding: 8px 10px; }
 
 .workbench-error { color: var(--red) !important; }
 .workbench-panel .authorline { margin: 8px 0; }
@@ -533,3 +542,4 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
 .search-more { margin: 0 10px 8px; }
 .search-hit-label { display: flex; flex-direction: column; min-width: 0; }
 .options .search-hit-label small { max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+
