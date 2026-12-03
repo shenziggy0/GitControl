@@ -1,0 +1,216 @@
+<div class="drag-space" data-tauri-drag-region></div>
+<div class="desk" :style="{'--index-width':indexWidth+'px'}" :data-read="reading" @keydown.window.capture="shortcut($event)">
+  <nav class="spine" aria-label="工作区导航" :data-search="palette">
+    <div class="monogram" aria-label="GitControl">GC<span></span></div>
+    <button class="repo-key" x-ref="repoWell" :aria-expanded="menu" @click="toggleMenu()" :title="project?.path || '选择仓库'">
+      <i data-lucide="folder-git-2"></i><span x-text="project?.name || '仓库'"></span>
+    </button>
+    <div class="mode-track" aria-label="浏览模式">
+      <span class="mode-ink" aria-hidden="true" x-capsule="s.mode==='changes'?0:1"></span>
+      <button :aria-pressed="s.mode==='changes'" @click="mode('changes')"><i data-lucide="file-diff"></i>改动</button>
+      <button :aria-pressed="s.mode==='history'" @click="mode('history')"><i data-lucide="history"></i>历史</button>
+    </div>
+    <div class="tool-stack">
+      <button class="well search-key" x-ref="searchWell" x-dock="palette" :aria-expanded="palette" title="搜索 (⌘P)" aria-label="搜索" @click="palette?closeSearch():openSearch()"><i data-lucide="search"></i></button>
+      <button class="well" :disabled="!project" :aria-expanded="s.chat" title="Agent 问答" aria-label="Agent 问答" @click="s.chat?s.chat=false:openChat()"><i data-lucide="message-square"></i></button>
+      <button class="well" x-ref="terminalWell" :disabled="!project" :aria-expanded="s.term" title="终端" aria-label="终端" @click="toggleTerminal()"><i data-lucide="square-terminal"></i></button>
+    </div>
+  </nav>
+  <aside class="catalog" data-index aria-label="索引">
+    <header class="catalog-head"><h2 x-text="s.repo?.kind==='folder'?'子仓库':s.mode==='changes'?'工作区改动':'提交历史'"></h2>
+      <button class="icon-key" x-show="active && s.mode==='changes'" @click="scopeFilter=!scopeFilter" :aria-expanded="scopeFilter" title="筛选文件" aria-label="筛选文件"><i data-lucide="sliders-horizontal"></i></button>
+      <button class="icon-key" x-show="project" :disabled="s.refreshing" @click="manualRefresh()" aria-label="刷新" title="刷新"><i data-lucide="refresh-cw"></i></button>
+    </header>
+    <div class="file-filter" x-show="scopeFilter && s.mode==='changes' && active">
+      <input aria-label="筛选文件路径" placeholder="筛选文件路径" x-model="s.filter">
+      <label><input type="checkbox" x-model="s.selectedOnly">仅看已选</label>
+    </div>
+    <div class="catalog-scroll" x-show="s.repo?.kind==='folder'">
+      <p class="note" x-text="s.discovery?.error || (s.discovery?.busy?'正在扫描两层子目录…':'两层目录内发现 '+childrenWithSummary.length+' 个仓库')"></p>
+      <p class="warn" x-show="s.discovery?.result?.unreadableCount" x-text="(s.discovery?.result?.unreadableCount||0)+' 个目录无法读取'"></p>
+      <template x-for="child in childrenWithSummary" :key="child.relativePath"><button class="child-key" :disabled="openingChild" @click="openChild(projectId,child.relativePath)">
+        <i data-lucide="folder-git-2"></i><span><strong x-text="child.relativePath"></strong><small x-text="summaryText(s.summaries[child.relativePath])"></small></span>
+      </button></template><p class="warn" x-text="s.childOpenError"></p>
+    </div>
+    <div class="catalog-scroll" x-show="s.mode==='changes' && s.repo?.kind!=='folder'"
+      x-ranks="JSON.stringify([changeGroups.map(g=>g.files.map(f=>f.path)),s.selected.map(f=>sourceKey(f))])">
+      <template x-for="group in changeGroups" :key="group.id"><section class="file-group" :data-group="group.id">
+        <h3><span class="signal"></span><span x-text="group.label"></span><code x-text="group.files.length"></code></h3>
+        <template x-for="file in group.files" :key="sourceKey(file)"><div class="entry" :data-flow-key="sourceKey(file)" :aria-checked="isSelected(file)" :data-active="diff && !diff.oid && sourceKey(diff.file)===sourceKey(file)">
+          <input type="checkbox" :checked="isSelected(file)" :disabled="s.commitBusy || file.group==='conflict'" @change="toggleFile(file)" :aria-label="'选择 '+file.path">
+          <button class="entry-key" :data-source="sourceKey(file)" @click="viewPatch(file,null,$event)" :title="file.path">
+            <strong data-ink x-text="filename(file.path)"></strong><small x-text="directory(file.path)"></small>
+          </button><span class="file-status" x-text="file.code"></span>
+        </div></template>
+      </section></template>
+    </div>
+    <div class="catalog-scroll" x-show="s.mode==='history' && s.repo?.kind!=='folder'">
+      <select aria-label="筛选历史分支" x-model="s.scope" @change="s.page=0;s.detail=null;s.historyDiff=null">
+        <option value="all">所有分支</option>
+        <template x-for="ref in refs" :key="ref.kind+'/'+ref.name"><option :value="ref.kind+'/'+ref.name" x-text="ref.name"></option></template>
+      </select>
+      <p class="note" x-show="!history.length" x-text="s.graphBusy?'正在读取提交…':'暂无提交'"></p>
+      <template x-for="c in history.slice(s.page*60,(s.page+1)*60)" :key="c.sha"><button class="revision-key" :data-active="commit?.commit.sha===c.sha" :data-source="c.sha" @click="inspect(c,$event)" :title="c.subject">
+        <span data-ink x-text="c.subject"></span><small><code x-text="short(c.sha)"></code><time :datetime="c.date" :title="c.date" x-text="relativeDate(c.date)"></time></small>
+      </button></template>
+      <div class="pager" x-show="pageCount>1"><button :disabled="!s.page" @click="s.page--">上一页</button><code x-text="pageRange"></code><button :disabled="s.page+1>=pageCount" @click="s.page++">下一页</button></div>
+    </div>
+    <form class="commit-dock" x-show="active && s.mode==='changes'" @submit.prevent="submitSelected()">
+      <div><label for="commit-note">提交说明</label><button type="button" class="text-key" title="用 Agent 起草说明" :disabled="!s.selected.length || !!s.running || s.commitBusy || !selectedAgentOption?.questions" @click="suggestCommitMessage()">Agent 起草</button></div>
+      <textarea id="commit-note" x-model="s.commitDraft" :disabled="s.commitBusy" placeholder="这次改了什么？" rows="2"></textarea>
+      <p class="warn" role="alert" x-show="s.commitError" x-text="s.commitError"></p>
+      <button type="button" x-show="s.commitUncertain" @click="recheckCommit()">核查提交结果</button>
+      <button class="commit-key" type="submit" :aria-busy="s.commitBusy" :disabled="s.commitBusy || s.commitUncertain || !s.selected.length || !s.commitDraft.trim()" x-effect="morphButton($el,s.commitBusy,s.commitFeedback,s.commitError,s.selected.length)"><span></span></button>
+      <button type="button" class="text-key receipt" x-show="s.lastCommit" @click="openCommitOid(s.lastCommit)" x-text="'查看提交 '+short(s.lastCommit)"></button>
+    </form>
+    <div class="grip" role="separator" aria-orientation="vertical" tabindex="0" :aria-valuenow="indexWidth" aria-label="索引宽度" @pointerdown="dragIndex($event,$data)" @keydown.left.prevent="indexWidth=Math.max(200,indexWidth-10)" @keydown.right.prevent="indexWidth=Math.min(innerWidth-330,indexWidth+10)"></div>
+  </aside>
+  <main class="folio" aria-label="阅读面">
+    <div class="page-depth" :data-terminal="s.term">
+      <article class="paper" x-ref="paper">
+        <button class="compact-index" @click="reading=false"><i data-lucide="arrow-left"></i>索引</button>
+        <div class="opening" x-show="!active && s.repo?.kind!=='folder'">
+          <div class="opening-mark" aria-hidden="true"><i data-lucide="folder-git-2"></i></div>
+          <h1 x-text="loadingProjects || (project && !s.error)?'正在读取工作区':s.error?'无法读取仓库':'打开工作区'"></h1>
+          <p x-text="s.error || (project?project.path:'选择 Git 仓库，或包含多个仓库的文件夹。')"></p>
+          <button class="outline-key" @click="addProject()"><i data-lucide="plus"></i>添加文件夹</button>
+        </div>
+        <div class="sheet-content" x-show="active || s.repo?.kind==='folder'">
+          <div class="paper-crumb"><i data-lucide="folder-git-2"></i><span x-text="project?.name"></span><i data-lucide="chevron-right"></i><span x-text="diff?'文件差异':commit?'提交详情':s.repo?.kind==='folder'?'项目目录':'仓库概览'"></span></div>
+          <div class="ancestry" x-show="commit && !diff" x-effect="drawGraph($el,s.all,!diff && commit?.commit.sha,c=>inspect(c))"></div>
+          <div class="paper-title"><button x-ref="back" class="icon-key" x-show="diff || commit" @click="back()" title="返回" aria-label="返回"><i data-lucide="arrow-left"></i></button><h1 tabindex="-1"><span x-ref="heading" tabindex="-1" x-text="title"></span></h1></div>
+          <div x-ref="prose">
+            <section x-show="s.repo?.kind==='folder'"><p class="note" x-text="project?.path"></p><button class="outline-key" @click="scanChildren(projectId)" :disabled="s.discovery?.busy"><i data-lucide="refresh-cw"></i>重新扫描子仓库</button></section>
+            <section x-show="active && !diff && !commit" class="overview">
+              <p class="location" x-text="project?.path"></p>
+              <div class="branch-line"><i data-lucide="git-branch"></i><b x-text="branch"></b><button class="hash-key" x-show="s.repo?.head" @click="openCommitOid(s.repo.head)" x-text="short(s.repo?.head)"></button></div>
+              <p class="note" x-text="syncStatus || ('领先 '+current?.counts?.[0]+' 次 · 落后 '+current?.counts?.[1]+' 次')"></p>
+              <div class="action-line"><button class="outline-key" @click="openSync(true)"><i data-lucide="arrow-up"></i>核对推送</button>
+                <button class="outline-key" @click="openSync(false)"><i data-lucide="arrow-down"></i>查看待拉取</button>
+                <button class="outline-key" x-ref="snapshotLaunch" @click="showSnapshots($el)"><i data-lucide="layers"></i>工作树快照</button></div>
+              <h3 class="section-heading">分支位置</h3>
+              <div class="ref-table"><div class="ref-line captions"><span>分支</span><span>本地</span><span>云端</span></div>
+                <template x-for="pair in pairs" :key="pair.key"><div class="ref-line"><span x-text="pair.name" :title="pair.name"></span><button :disabled="!pair.local" @click="openCommitOid(pair.local.oid)" x-text="short(pair.local?.oid)||'—'"></button><button :disabled="!pair.remote?.available" @click="openCommitOid(pair.remote.oid)" x-text="short(pair.remote?.oid)||'—'"></button></div></template>
+              </div>
+              <template x-for="r in Object.values(s.remotes)" :key="r.name"><p class="note" x-text="r.name+' · '+(r.pending?'正在核对云端…':r.error || r.history_error || '已核对 '+shortDate(r.timestamp))"></p></template>
+              <h3 class="section-heading" x-show="s.all.length">最近提交</h3>
+              <template x-for="c in s.all.slice(0,3)" :key="c.sha"><button class="recent-key" @click="inspect(c,$event)"><i data-lucide="git-commit-horizontal"></i><span data-ink x-text="c.subject"></span><code x-text="short(c.sha)"></code></button></template>
+            </section>
+            <section x-show="commit && !diff" class="commit-page">
+              <p class="note" x-text="(commit?.commit.author||'')+' · '+(commit?.commit.date||'')"></p><code class="full-sha" x-text="commit?.commit.sha"></code>
+              <div class="ref-tags"><template x-for="ref in [...refs,...(s.repo?.tags||[])].filter(r=>r.oid===commit?.commit.sha)" :key="(ref.kind||'tag')+'/'+ref.name"><span x-text="ref.name"></span></template></div>
+              <h3 class="section-heading">改动文件 <code x-text="commit?.files?.length"></code></h3>
+              <p class="note" x-show="!commit?.files?.length" x-text="commit?.error || (commit?.files?'本次提交没有文件改动。':'正在读取文件…')"></p>
+              <template x-for="file in commit?.files||[]" :key="file.path"><button class="detail-file" :data-source="sourceKey(file,commit?.commit.sha)" @click="viewPatch(file,commit.commit.sha,$event)">
+                <i data-lucide="file-text"></i><span><strong data-ink x-text="filename(file.path)"></strong><small x-text="directory(file.path)"></small></span><code x-text="file.plus==='-'?'二进制':'+'+file.plus+' / −'+file.minus"></code>
+              </button></template>
+            </section>
+            <section class="patch-page" x-show="diff">
+              <p class="location" x-text="diff?.file.path"></p>
+              <div class="action-line"><button class="outline-key" :aria-pressed="!diff?.raw" @click="diff.raw=false">易读差异</button><button class="outline-key" :aria-pressed="!!diff?.raw" @click="diff.raw=true">原始补丁</button>
+                <button class="text-key" x-show="diff && !diff.oid && diff.file.group!=='conflict'" :disabled="s.commitBusy" @click="toggleFile(diff.file)" x-text="diff && isSelected(diff.file)?'移出本次提交':'加入本次提交'"></button></div>
+              <p class="warn" x-text="diff?.error || (diff?.pending?'正在读取差异…':diff?.patch?.truncated?'仅显示部分内容':'')"></p>
+              <aside class="origin-note" x-show="diff?.lookup">
+                <button class="icon-key" title="关闭行来源" aria-label="关闭行来源" @click="diff.lookup=null"><i data-lucide="x"></i></button>
+                <b>行来源</b><p x-text="diff?.lookup?.pending?'正在查询…':diff?.lookup?.error || (diff?.lookup?.value?diff.lookup.value.path+' · 第 '+diff.lookup.value.line+' 行':'该行尚未提交')"></p>
+                <button class="text-key" x-show="diff?.lookup?.value" @click="inspect(diff.lookup.value.commit)" x-text="diff?.lookup?.value?.commit.subject"></button>
+                <button class="text-key" x-show="diff?.lookup && !diff.lookup.pending && !diff.lookup.error" @click="explainLine(diff)">请 Agent 解释</button>
+              </aside>
+              <pre class="raw-code" x-show="diff?.patch && (diff.raw || !diff.patch.lines.length)" x-text="diff?.patch?.raw || '没有可显示的文本差异。'"></pre>
+              <div class="delta" x-show="!diff?.raw" x-patch="[diff?.patch?.lines,diff?.file.group==='conflict',(line,old)=>lookupLine(diff,line,old)]"></div>
+            </section>
+          </div>
+          <section class="inline-tool" x-show="s.sync" x-ref="syncPanel">
+            <div class="tool-heading"><h2 x-text="s.sync?.pushing?'待推送提交':'待拉取提交'"></h2><button class="icon-key" :disabled="s.sync?.busy" aria-label="关闭同步详情" @click="s.sync=null"><i data-lucide="x"></i></button></div>
+            <p class="note" role="status" x-text="s.sync?.success || (s.sync?.pending?'正在核对实际远端…':'')"></p>
+            <p class="warn" x-text="s.sync?.error"></p><button class="text-key" x-show="s.sync?.error" :disabled="s.sync?.busy" @click="openSync(s.sync.pushing)">重新核对</button>
+            <template x-if="s.sync?.result"><div>
+              <p x-text="s.sync.result.preview.branch+' → '+s.sync.result.preview.remoteRef.replace('refs/heads/','')+' · '+s.sync.result.preview.target"></p>
+              <p class="note" x-text="'已核对 '+shortDate(s.sync.result.preview.timestamp)+' · '+s.sync.result.preview.total+' 次提交'"></p>
+              <template x-for="c in s.sync.result.preview.commits" :key="c.sha"><button class="recent-key" @click="inspect(c)"><code x-text="short(c.sha)"></code><span x-text="c.subject"></span></button></template>
+              <button class="outline-key" x-show="s.sync.result.preview.canPush" :disabled="s.sync.busy" @click="sendPush()" x-text="s.sync.busy?'推送并核对中…':'确认推送这 '+s.sync.result.preview.total+' 次提交'"></button>
+            </div></template>
+          </section>
+          <section class="inline-tool" x-show="s.snapshots" x-ref="snapshotPanel">
+            <div class="tool-heading"><h2>工作树快照</h2><button class="icon-key" :disabled="s.snapshots?.busy" aria-label="关闭快照" @click="closeSnapshots()"><i data-lucide="x"></i></button></div>
+            <template x-if="s.snapshots"><fieldset :disabled="s.snapshots.busy">
+              <p class="warn" x-text="s.snapshots.error"></p>
+              <form class="action-line" x-show="!s.snapshots.target" @submit.prevent="createSnapshot()"><input aria-label="快照名称" maxlength="80" placeholder="快照名称（可选）" x-model="s.snapshotName"><button class="outline-key">记住现在</button></form>
+              <div x-show="!s.snapshots.target">
+                <p class="note" x-text="s.snapshots.items?(s.snapshots.items.items.length+' 份快照 · '+bytesLabel(s.snapshots.items.bytes)+' / '+bytesLabel(s.snapshots.items.limit)):'正在读取快照…'"></p>
+                <template x-for="item in s.snapshots.items?.items||[]" :key="item.id"><button class="recent-key" @click="chooseSnapshot(item)"><i data-lucide="layers"></i><span x-text="item.name || (item.undo?'恢复前的版本':'工作树快照')"></span><small x-text="shortDate(item.timestamp)"></small></button></template>
+              </div>
+              <template x-if="s.snapshots.target"><div><div class="action-line"><button class="outline-key" @click="backSnapshot()"><i data-lucide="arrow-left"></i>返回</button><b x-text="s.snapshots.target.name || '工作树快照'"></b></div>
+                <div x-show="!s.snapshots.file && !s.snapshots.confirmDelete">
+                  <p class="note" x-show="!s.snapshots.rows?.length">工作树内容与这份快照一致。</p>
+                  <template x-for="row in s.snapshots.rows||[]" :key="row.path"><button class="recent-key" @click="previewSnapshotFile(row)"><i data-lucide="file-diff"></i><span x-text="row.path"></span></button></template>
+                  <button class="text-key" @click="s.snapshots.confirmDelete=true">删除快照</button>
+                  <button class="text-key" x-show="s.snapshots.undo" @click="chooseSnapshot(s.snapshots.undo)">已恢复 · 查看撤回版本</button>
+                </div>
+                <button class="outline-key danger" x-show="s.snapshots.confirmDelete" @click="deleteSnapshot()">确认删除这份快照</button>
+                <template x-if="s.snapshots.file"><div><h3 x-text="s.snapshots.selected.path"></h3>
+                  <h4>现在的工作树</h4><pre x-text="s.snapshots.file.before??'文件不存在'"></pre>
+                  <h4>恢复后的版本</h4><pre x-text="s.snapshots.file.after??'恢复会移走该文件'"></pre>
+                  <button class="outline-key" @click="restoreSnapshotFile()" x-text="s.snapshots.target.undo?'撤回上次恢复':s.snapshots.file.kind==='remove'?'恢复为不存在':'恢复此文件'"></button>
+                </div></template>
+              </div></template>
+            </fieldset></template>
+          </section>
+        </div>
+      </article>
+      <button class="meter" x-show="active" x-meter="[branch,current?.counts?.[0]??'—',current?.counts?.[1]??'—',fileCount]" @click="openSync(true)" :title="syncStatus || '查看同步详情'" aria-label="查看分支同步详情"></button>
+      <div class="paper-dim" aria-hidden="true"></div>
+    </div>
+    <section class="pty-sheet" x-fold.terminal="[s.term,$refs.terminalWell]" aria-label="终端">
+      <header class="tool-heading"><i data-lucide="square-terminal"></i><h2>终端</h2><small x-text="project?.path"></small><button class="icon-key" @click="toggleTerminal()" aria-label="收起终端" title="收起终端"><i data-lucide="chevron-down"></i></button><button class="icon-key" @click="closeTerminal()" aria-label="关闭终端进程" title="关闭终端进程"><i data-lucide="x"></i></button></header>
+      <div class="pty-host" x-ref="terminals"></div>
+    </section>
+    <aside class="agent-leaf" x-fold.agent="[s.chat]" aria-label="Agent 问答">
+      <header class="tool-heading"><i data-lucide="message-square"></i><h2>Agent 问答</h2><button class="icon-key" @click="s.chat=false" aria-label="收起问答"><i data-lucide="x"></i></button></header>
+      <select class="agent-choice" aria-label="选择 Agent" x-ref="agentChoice" :disabled="scanningAgents || switchingAgent || !!s.running || !agentOptions.length" @change="chooseAgent($event.target.value)">
+        <option x-show="!agentOptions.length" :selected="!selectedAgent" value="" x-text="scanningAgents?'正在查找 Agent…':'未发现可用 Agent'"></option>
+        <template x-for="option in agentOptions" :key="option.kind"><option :selected="selectedAgent===option.kind" :value="option.kind" x-text="option.label+(option.questions?'':' · 终端')"></option></template>
+      </select>
+      <div class="conversation" x-ref="messages" @scroll="followChat=$el.scrollHeight-$el.scrollTop-$el.clientHeight<12">
+        <button class="outline-key" x-show="!s.messages.length && selectedAgentOption?.questions" @click="ask(s.chatCommit?'这次提交改了什么？':'当前分支状态如何？')" x-text="s.chatCommit?'这次提交改了什么？':'当前分支状态如何？'"></button>
+        <template x-for="m in s.messages" :key="m.id"><div class="utterance" :data-own="m.who==='你'"><small x-text="m.who"></small>
+          <div class="trace" x-show="m.startedAt" x-extent><div>
+            <span x-text="m.firstTextAt || m.endedAt ? '已思考 '+Math.max(0,Math.round(((m.firstTextAt || m.endedAt)-m.startedAt)/1000))+' 秒' : '思考中…'"></span>
+            <p x-show="!m.firstTextAt && !m.endedAt" x-text="(selectedAgentOption?.label||'Agent')+' 正在处理问题'"></p>
+          </div></div>
+          <p x-show="m.text" x-text="m.text"></p><div class="answer" x-effect="renderAnswer($el,m)"></div>
+          <button class="outline-key" x-show="m.authRequired" @click="openAgentLogin(m)">登录 Antigravity</button>
+        </div></template>
+      </div>
+      <button class="text-key" x-show="selectedAgent==='antigravity'" @click="openAgentLogin()">Antigravity 登录</button>
+      <button class="outline-key" x-show="selectedAgentOption?.questions===false" @click="openAgentTerminal()">打开 Agent 终端</button>
+      <form class="question" x-show="selectedAgentOption?.questions!==false" @submit.prevent="ask(s.draft)">
+        <textarea rows="2" x-ref="agentInput" aria-label="向 Agent 提问" x-model="s.draft" placeholder="询问这个仓库…" @keydown.enter="if(!$event.shiftKey && !$event.isComposing){$event.preventDefault();ask(s.draft)}"></textarea>
+        <button class="text-key" type="button" x-show="s.running" @click="cancel()">停止</button><button class="text-key" x-show="!s.running" :disabled="!s.draft.trim() || !selectedAgentOption">发送 <i data-lucide="arrow-up"></i></button>
+      </form>
+    </aside>
+    <div class="notices" aria-live="polite" x-deck="notices.map(n=>n.id)"><template x-for="(n,i) in notices" :key="n.id"><div class="notice" :style="{'--order':i}"><span x-text="n.text"></span><button class="icon-key" aria-label="关闭通知" @click="notices=notices.filter(item=>item.id!==n.id)"><i data-lucide="x"></i></button></div></template></div>
+  </main>
+
+  <section class="repo-pop" x-ref="repoMenu" x-fold.menu="[menu,$refs.repoWell]" @click.outside="if(!$refs.repoWell.contains($event.target))menu=false" aria-label="仓库和外观">
+    <h2>仓库</h2><div class="repo-choices" @pointermove="const btn=$event.target.closest('button');if(btn){$el.style.setProperty('--hover-y',btn.offsetTop+'px');$el.style.setProperty('--hover-h',btn.offsetHeight+'px')}"><span class="hover-ink"></span>
+      <template x-for="p in projects" :key="p.id"><button :aria-current="p.id===projectId?'page':null" @click="selectProject(p.id)" :title="p.path"><i data-lucide="folder-git-2"></i><span><strong x-text="p.name"></strong><small x-text="p.path"></small></span></button></template>
+    </div>
+    <button class="menu-action" @click="addProject()"><i data-lucide="plus"></i>添加文件夹</button>
+    <button class="menu-action" x-show="project" @click="menu=false;removeProject(projectId)"><i data-lucide="x"></i>移除当前仓库</button>
+    <label class="appearance">外观<select aria-label="外观" :value="appearance" @change="setAppearance($event.target.value)"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+  </section>
+  <section class="finder" x-fold="[palette]" @click.outside="if(!$refs.searchWell.contains($event.target))closeSearch(false)" aria-label="搜索" x-extent><div>
+    <div class="find-box"><i data-lucide="search"></i><input x-ref="query" x-model="query" @keydown="searchKey($event)" placeholder="搜索分支、提交或哈希" aria-label="搜索内容"><button class="text-key" @click="closeSearch()">取消</button></div>
+    <div class="scope-switch" aria-label="搜索范围"><button :aria-pressed="searchScope==='project'" @click="changeSearchScope('project')">当前仓库</button><button :aria-pressed="searchScope==='all'" @click="changeSearchScope('all')">所有项目</button></div>
+    <div class="hits" x-ref="hitList" role="listbox" aria-label="搜索结果" x-ranks="matches.map(h=>h.key).join('|')">
+      <template x-for="(hit,i) in matches" :key="hit.key"><button class="hit" role="option" :aria-selected="selectedSearchKey?selectedSearchKey===hit.key:i===0" :data-flow-key="hit.key" @click="choose(hit)"><strong x-text="hit.label"></strong><small x-text="hit.location"></small></button></template>
+      <p class="note" x-show="crossBusy || !matches.length" x-text="crossBusy?'正在搜索…':'没有匹配的结果'"></p>
+      <p class="warn" x-show="crossFailures" x-text="crossFailures+' 个仓库未能完成搜索'"></p>
+    </div>
+  </div></section>
+</div>
+<dialog class="agent-console" x-ref="agentLoginDialog" @cancel.prevent="closeAgentLogin()">
+  <header class="tool-heading"><h2 x-text="agentTerminalMode?'Agent 终端':'Antigravity 登录'"></h2><button class="icon-key" aria-label="关闭窗口" @click="closeAgentLogin()"><i data-lucide="x"></i></button></header>
+  <p class="warn" x-text="agentLoginError"></p><div class="pty-host" x-ref="agentLoginTerminal"></div>
+</dialog>

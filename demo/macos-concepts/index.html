@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitControl · 工作台设计预览</title>
+  <link rel="icon" href="brand.png">
+  <link rel="stylesheet" href="shell.css">
+  <link rel="stylesheet" href="review.css">
+  <link rel="stylesheet" href="history.css">
+  <link rel="stylesheet" href="portfolio.css">
+  <script defer src="icons.js"></script>
+  <script defer src="review.js"></script>
+  <script defer src="history.js"></script>
+  <script defer src="portfolio.js"></script>
+  <script defer src="shell.js"></script>
+</head>
+<body>
+  <div class="gc-window">
+    <header class="gc-toolbar">
+      <div class="gc-brand">
+        <div class="gc-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img src="brand.png" width="28" height="28" alt="">
+        <strong>GitControl</strong>
+      </div>
+      <nav class="gc-options" aria-label="切换设计方案">
+        <a href="#review" data-view="review" title="方案 A · 变更审阅台（⌥1）"><span>A</span>变更审阅</a>
+        <a href="#history" data-view="history" title="方案 B · 提交时间线（单仓首页，⌥2）"><span>B</span>提交时间线</a>
+        <a href="#portfolio" data-view="portfolio" title="方案 C · 多仓巡检（⌥3）"><span>C</span>多仓巡检</a>
+      </nav>
+      <div class="gc-tools">
+        <button type="button" class="gc-tool" id="open-plan" aria-haspopup="dialog" title="设计方案" aria-label="设计方案"><i data-icon="book"></i><span>方案说明</span></button>
+        <label class="gc-theme" title="切换外观">
+          <i id="theme-glyph" data-icon="monitor"></i><i data-icon="chevron-down" data-size="10"></i>
+          <select id="gc-theme" aria-label="切换外观"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
+        </label>
+      </div>
+    </header>
+    <main id="workspace" aria-label="交互演示"></main>
+    <footer class="gc-status"><span class="gc-status-id"><i data-icon="eye" data-size="13"></i>只读演示</span><span id="gc-provenance"></span><span class="gc-shortcut"><kbd>⌥ 1–3</kbd>切换方案</span></footer>
+  </div>
+  <dialog id="gc-plan" aria-labelledby="plan-title">
+    <header class="gc-plan-header"><span class="gc-plan-icon"><i data-icon="layout" data-size="22"></i></span><button class="gc-close" title="关闭方案说明（Esc）" aria-label="关闭方案说明"><i data-icon="x"></i></button></header>
+    <h1 id="plan-title">工作台设计方案</h1>
+    <p class="gc-intro">打开仓库先看提交时间线，审阅工作区改动时切到变更审阅台。</p>
+    <div class="gc-plan-list">
+      <section><div class="gc-plan-label"><b>A</b><h2>变更审阅台</h2></div><p>左侧挑选文件，右侧逐行核对补丁，确认本次提交范围后填写说明。适合日常开发。查看分支关系时需切到历史视图。</p><button data-open="review">体验审阅流程 <i data-icon="arrow-right" data-size="14"></i></button></section>
+      <section><div class="gc-plan-label"><b>B</b><h2>提交时间线</h2><small>单仓首页</small></div><p>沿标签和提交号定位版本，点一条提交查看文件与父提交。适合追查改动来源。需要处理手头的修改时，进入变更审阅台。</p><button data-open="history">查看版本轨迹 <i data-icon="arrow-right" data-size="14"></i></button></section>
+      <section><div class="gc-plan-label"><b>C</b><h2>多仓巡检</h2></div><p>先看父目录下哪些仓库有改动，再进入单仓核对文件或上游。适合同时维护多个项目。只维护一个仓库时，这个总览会多一步。</p><button data-open="portfolio">检查仓库状态 <i data-icon="arrow-right" data-size="14"></i></button></section>
+    </div>
+    <div class="gc-plan-notes"><h2>正式版入口安排</h2><p>打开单个仓库进入 B，默认选中最新提交。审阅工作区改动进入 A，打开父目录进入 C。终端与 Agent 问答从仓库工具栏打开，工作树快照放在仓库菜单，⌘P 继续用于搜索。推送前显示实际目标和待推送的提交。</p><p>宽窗保留分栏拖动、收起和文字选择。正式实现时接入现有 Tauri 命令、终端和 Agent，并验证原生窗口与 Git 写入流程。</p></div>
+  </dialog>
+</body>
+</html>
