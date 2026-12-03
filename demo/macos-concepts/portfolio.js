@@ -34,7 +34,6 @@
     let selected = repositories[0];
     let filter = 'all';
     let tab = 'changes';
-    let mobileDetail = false;
 
     function activityBars(values) {
       const total = values.reduce((sum, value) => sum + value, 0);
@@ -72,7 +71,7 @@
       if (!list.includes(selected)) selected = list[0];
       const filters = [['all', '全部', repositories.length], ['changed', '有改动', dirtyRepos], ['clean', '干净', repositories.length - dirtyRepos]];
       const activity = [...repositories].sort((a, b) => b.time.localeCompare(a.time));
-      root.innerHTML = `<div class="pf-page ${mobileDetail ? 'pf-mobile-detail' : ''}">
+      root.innerHTML = `<div class="pf-page">
         <div class="pf-main">
           <header class="pf-header">
             <div class="pf-crumb">${icon('folder', 15)} <span>本地目录</span> ${icon('chevron-right', 12)} <code>Myworkspace</code></div>
@@ -113,17 +112,21 @@
       } else if (repoName) {
         selected = repositories.find(repo => repo.name === repoName);
         tab = 'changes';
-        mobileDetail = true;
-        render();
+        for (const row of root.querySelectorAll('[data-pf-row]')) {
+          const isSelected = row.dataset.pfRow === repoName;
+          row.classList.toggle('pf-selected', isSelected);
+          row.querySelector('[data-pf-repo]').setAttribute('aria-pressed', String(isSelected));
+        }
+        root.querySelector('.pf-inspector').outerHTML = renderInspector();
+        root.querySelector('.pf-page').classList.add('pf-mobile-detail');
         const selector = window.matchMedia('(max-width: 760px)').matches ? '[data-pf-back]' : `[data-pf-repo="${repoName}"]`;
         root.querySelector(selector).focus({preventScroll: true});
       } else if (tabId) {
         tab = tabId;
-        render();
+        root.querySelector('.pf-inspector').outerHTML = renderInspector();
         root.querySelector(`[data-pf-tab="${tabId}"]`).focus({preventScroll: true});
       } else if (button?.hasAttribute('data-pf-back')) {
-        mobileDetail = false;
-        render();
+        root.querySelector('.pf-page').classList.remove('pf-mobile-detail');
         root.querySelector(`[data-pf-repo="${selected.name}"]`).focus({preventScroll: true});
       }
     }

@@ -2,7 +2,7 @@
   // GitControl master, pinned to 5577fce so the offline prototype is reproducible.
   const commits = [
     {
-      hash: "5577fce",
+      hash: "5577fce563382982c0d3b5a734a3bf291bbd1955",
       author: "shenziggy0",
       date: "2026-11-29",
       time: "14:03",
@@ -18,7 +18,7 @@
       ],
     },
     {
-      hash: "a8836a6",
+      hash: "a8836a6c94254946f6f4e8f83bc2ca4d8d7a71cb",
       author: "shenziggy0",
       date: "2026-11-29",
       time: "13:59",
@@ -33,7 +33,7 @@
       ],
     },
     {
-      hash: "e8afc2b",
+      hash: "e8afc2bdc305a7bddf9665b8e4f3bf1be5e4c220",
       author: "shenziggy0",
       date: "2026-11-27",
       time: "22:17",
@@ -59,7 +59,7 @@
       ],
     },
     {
-      hash: "8acc250",
+      hash: "8acc2507b44033d327adb2ffeb89d942928ba1f0",
       author: "shenziggy0",
       date: "2026-11-25",
       time: "21:33",
@@ -83,7 +83,7 @@
       ],
     },
     {
-      hash: "2ae7de8",
+      hash: "2ae7de8e091826b4c053e8964604151b209fdaed",
       author: "shenziggy0",
       date: "2026-11-25",
       time: "11:07",
@@ -95,7 +95,7 @@
       ],
     },
     {
-      hash: "dfb4d90",
+      hash: "dfb4d907c2031554ba6642b5d9f8f0df31ed509c",
       author: "shenziggy0",
       date: "2026-11-25",
       time: "10:51",
@@ -127,7 +127,7 @@
       ],
     },
     {
-      hash: "231f811",
+      hash: "231f811490acdb6522820ae5acb03ffcb9e1f94a",
       author: "shenziggy0",
       date: "2026-11-24",
       time: "18:01",
@@ -143,7 +143,7 @@
       ],
     },
     {
-      hash: "27937d8",
+      hash: "27937d83b576dba66c1084885d8c6c3a42fbb7bd",
       author: "shenziggy0",
       date: "2026-11-24",
       time: "14:21",
@@ -159,7 +159,7 @@
       ],
     },
     {
-      hash: "ccff31c",
+      hash: "ccff31c280d3b68bd95f9d3ff963f874d562ebe4",
       author: "shenziggy0",
       date: "2026-11-24",
       time: "13:16",
@@ -228,7 +228,7 @@
       ],
     },
     {
-      hash: "4974a76",
+      hash: "4974a768ce187ccfe55a5a8f7f498818cde7a489",
       author: "shenziggy0",
       date: "2026-11-23",
       time: "19:29",
@@ -245,7 +245,7 @@
       ],
     },
     {
-      hash: "f7ab23d",
+      hash: "f7ab23dd59d33c5531c221348bd269e4528d44b5",
       author: "shenziggy0",
       date: "2026-11-23",
       time: "13:11",
@@ -257,7 +257,7 @@
       ],
     },
     {
-      hash: "8134b5e",
+      hash: "8134b5e7e93dbf31f235b6dc6a4662a413b8daf8",
       author: "shenziggy0",
       date: "2026-11-23",
       time: "13:08",
@@ -294,7 +294,7 @@
       ],
     },
     {
-      hash: "b444f48",
+      hash: "b444f48f333471ea19bbcccb1a2e46413fca600f",
       author: "shenziggy0",
       date: "2026-11-23",
       time: "12:12",
@@ -311,7 +311,8 @@
   })[char]);
   const taggedCount = commits.reduce((count, commit) => count + commit.tags.length, 0);
   const icon = (name, size = 16) => window.gcIcon(name, size);
-  const matchingText = commit => [commit.subject, commit.hash, commit.author, ...commit.tags].join(' ').toLowerCase();
+  const shortHash = hash => hash.slice(0, 7);
+  const matchingText = commit => [commit.subject, commit.author, ...commit.tags].join(' ').toLowerCase();
 
   window.renderHistory = function renderHistory(root) {
     const state = { hash: commits[0].hash, tagged: false, query: '', narrowDetail: false };
@@ -328,7 +329,7 @@
               const label = commit.tags.length ? commit.tags[commit.tags.length - 1] : '';
               const description = label || (index === 0 ? '初始提交' : '');
               return `<button type="button" class="hist-station ${label ? 'hist-release' : ''}" data-hist-station="${commit.hash}"
-                title="${escape(commit.hash + ' · ' + commit.subject)}" aria-label="定位提交 ${escape(commit.hash + ' ' + commit.subject)}">
+                title="${escape(shortHash(commit.hash) + ' · ' + commit.subject)}" aria-label="定位提交 ${escape(shortHash(commit.hash) + ' ' + commit.subject)}">
                 <span class="hist-marker"></span><span class="hist-map-label">${escape(description)}</span></button>`;
             }).join('')}</div>
           </div>
@@ -378,7 +379,8 @@
     }
 
     function matches(commit) {
-      return (!state.tagged || commit.tags.length > 0) && matchingText(commit).includes(state.query.trim().toLowerCase());
+      const query = state.query.trim().toLowerCase();
+      return (!state.tagged || commit.tags.length > 0) && (commit.hash.startsWith(query) || matchingText(commit).includes(query));
     }
 
     function renderRows() {
@@ -392,7 +394,7 @@
         return (startsDay ? `<h3 class="hist-day">${month} 月 ${day} 日</h3>` : '') +
           `<div role="button" tabindex="0" class="hist-row" data-hist-row="${commit.hash}" ${commit.hash === state.hash ? 'aria-current="true"' : ''}>
             <span class="hist-row-dot" aria-hidden="true"></span>
-            <span class="hist-row-copy"><span class="hist-subject">${escape(commit.subject)}</span><span class="hist-row-meta"><code>${commit.hash}</code><span>·</span>${escape(commit.author)}</span></span>
+            <span class="hist-row-copy"><span class="hist-subject">${escape(commit.subject)}</span><span class="hist-row-meta"><code>${shortHash(commit.hash)}</code><span>·</span>${escape(commit.author)}</span></span>
             <span class="hist-row-end">${commit.tags.length ? `<span class="hist-ref">${icon('tag',11)}${escape(commit.tags[commit.tags.length - 1])}</span>` : ''}<time>${commit.time}</time></span>
           </div>`;
       }).join('') : `<div class="hist-empty">${icon('search',24)}<strong>没有匹配的提交</strong><button type="button" data-hist-clear>清除筛选</button></div>`;
@@ -414,11 +416,11 @@
       view.classList.toggle('hist-show-detail', state.narrowDetail);
       inspector.innerHTML = `
         <button type="button" class="hist-back" data-hist-back>${icon('chevron-right',13)} 提交记录</button>
-        <div class="hist-detail-caption">${icon('commit',16)} 提交详情 <code>${commit.hash}</code></div>
+        <div class="hist-detail-caption">${icon('commit',16)} 提交详情 <code>${shortHash(commit.hash)}</code></div>
         <h2 class="hist-detail-title">${escape(commit.subject)}</h2>
         <div class="hist-detail-refs">${index === 0 ? `<span>${icon('branch',12)} master</span>` : ''}
           ${commit.tags.map(tag => `<span>${icon('tag',12)} ${escape(tag)}</span>`).join('')}</div>
-        <dl class="hist-facts"><dt>作者</dt><dd>${escape(commit.author)}</dd><dt>提交时间</dt><dd><time>${commit.date.replaceAll('-', '.')} · ${commit.time}</time></dd><dt>父提交</dt><dd>${parent ? `<button type="button" class="hist-parent" data-hist-parent="${parent.hash}">${parent.hash} ${icon('arrow-right',12)}</button>` : '初始提交'}</dd></dl>
+        <dl class="hist-facts"><dt>作者</dt><dd>${escape(commit.author)}</dd><dt>提交时间</dt><dd><time>${commit.date.replaceAll('-', '.')} · ${commit.time}</time></dd><dt>父提交</dt><dd>${parent ? `<button type="button" class="hist-parent" data-hist-parent="${parent.hash}">${shortHash(parent.hash)} ${icon('arrow-right',12)}</button>` : '初始提交'}</dd></dl>
         <div class="hist-file-head"><h3>变更文件 <small>${commit.files.length}</small></h3><span class="hist-counts" aria-label="新增 ${added} 行，删除 ${removed} 行"><b>+${added.toLocaleString('en-US')}</b> <em>−${removed.toLocaleString('en-US')}</em></span></div>
         <div class="hist-statbar" aria-hidden="true"><i style="flex-grow:${added}"></i><i style="flex-grow:${removed}"></i></div>
         <ul class="hist-files">${commit.files.map(([path, plus, minus]) => {

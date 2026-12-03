@@ -21,6 +21,7 @@
     const hash = location.hash.slice(1);
     const kind = Object.hasOwn(modes, hash) ? hash : 'history';
     if (current === kind) return;
+    main.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     current = kind;
     main.dataset.mode = kind;
     const mode = modes[kind];
