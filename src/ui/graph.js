@@ -55,11 +55,13 @@ export function mountGraph(state, Alpine, pageSize) {
   const refList=refDialog.querySelector('ul');
   const inlineRefs=2;
   let refsBySha = new Map();
-  const height = row => refsBySha.has(row.commit.sha) ? 82 : 58;
+  const height = row => refsBySha.has(row.commit.sha) ? 74 : 53;
   const nodeOffset = 20;
   const x = lane => 11+lane*12;
   let layoutKey = '';
+  let records = [];
   let rows = [];
+  let lastFocus = '';
   let renderedPage='';
   let refTrigger;
   refDialog.addEventListener('close',()=>{
@@ -91,12 +93,13 @@ export function mountGraph(state, Alpine, pageSize) {
       const d='M '+x(e.from)+' '+top+' C '+x(e.from)+' '+mid+' '+x(e.to)+' '+mid+' '+x(e.to)+' '+bottom;
       svg.append(graphElement('path',{d,class:e.main?'trunk':'side-edge'}));
     }
-    if (start>0) for (const e of rows[start-1].edges) edge(e,nodeOffset-height(rows[start-1]),nodeOffset);
+    if (start>0 && rows[start] && rows[start-1].index+1===rows[start].index) for (const e of rows[start-1].edges) edge(e,nodeOffset-height(rows[start-1]),nodeOffset);
     const nodes=[];
-    for (const row of visible) {
+    for (const [offset,row] of visible.entries()) {
       const {commit,lane,edges}=row;
       const h=height(row), at=y+nodeOffset;
-      for (const e of edges) edge(e,at,at+h);
+      const next = rows[start+offset+1];
+      if (next && row.index+1===next.index) for (const e of edges) edge(e,at,at+h);
       maxLane=Math.max(maxLane,lane);
       const isHead=commit.sha===state.s.repo?.head;
       const merge=commit.parents.includes(' ');
@@ -119,15 +122,19 @@ export function mountGraph(state, Alpine, pageSize) {
       const heading=document.createElement('span');heading.className='row-heading';
       const subject=document.createElement('span');subject.className='subject';subject.textContent=commit.subject;
       heading.append(subject);
+      if (isHead) {
+        const label = document.createElement('span'); label.className='tl-head-mark'; label.textContent='HEAD'; heading.append(label);
+      }
       const meta=document.createElement('span');
       meta.className='row-meta';
       const hash=document.createElement('code');
       hash.textContent=commit.sha.slice(0,7);
       const author=document.createElement('span');
       author.className='author';author.textContent=commit.author;
-      meta.append(hash,author);
+      const date=document.createElement('time'); date.dateTime=commit.date; date.textContent=commit.date;
+      meta.append(hash,author,date);
       entry.append(heading,meta);
-      const inspect = () => state.inspect(commit,state.paneOrigin('history',commit.sha));
+      const inspect = () => state.timelinePick(commit);
       let pointerStart;
       entry.addEventListener('pointerdown', event => {
         if (event.button === 0) pointerStart = {x:event.clientX, y:event.clientY};
@@ -185,17 +192,22 @@ export function mountGraph(state, Alpine, pageSize) {
     const scope=state.s.scope;
     const layout = [state.projectId,state.s.revision,scope,state.historyTip,state.s.repo?.head,state.active].join('|');
     if (layout !== layoutKey) {
-      rows = historyLayout(state.history,state.s.repo?.head);
+      records = historyLayout(state.history,state.historyTip||state.s.repo?.head).map((row,index)=>({...row,index}));
       layoutKey = layout;
-      const lastPage=Math.max(0,Math.ceil(rows.length/pageSize)-1);
-      if (state.s.page>lastPage) state.s.page=lastPage;
     }
     const tags = (state.s.repo?.tags||[]).filter(tag=>tag.oid).map(tag=>({...tag,kind:'tag'}));
     const labels = [...refs,...tags];
-    const key = [layout,state.s.page,JSON.stringify(labels.map(r=>[r.kind,r.name,r.oid]))].join('|');
+    const filter = JSON.stringify([state.s.timeline.query,state.s.timeline.tagged]);
+    const pageKey = [layout,filter,state.s.page].join('|');
+    const key = pageKey+'|'+JSON.stringify(labels.map(r=>[r.kind,r.name,r.oid]));
+    const filtered = state.timelineVisible;
     if(key!==renderedPage){
       const previous = list.scrollTop;
-      const samePage = renderedPage.startsWith([layout,state.s.page].join('|')+'|');
+      const samePage = renderedPage.startsWith(pageKey+'|');
+      if (state.s.timeline.query.trim() || state.s.timeline.tagged) {
+        const matches = new Set(filtered.map(commit => commit.sha));
+        rows = records.filter(row => matches.has(row.commit.sha));
+      } else rows = records;
       refsBySha = new Map();
       for (const ref of labels) {
         if (!refsBySha.has(ref.oid)) refsBySha.set(ref.oid, []);
@@ -206,9 +218,15 @@ export function mountGraph(state, Alpine, pageSize) {
       renderedPage = key;
     }
     const sha=state.s.focusSha;
-    void state.s.focusSerial;
+    const focusKey = JSON.stringify([state.projectId,sha,state.s.focusSerial]);
     for(const b of list.querySelectorAll('.graph-row')) b.setAttribute('aria-pressed',String(b.dataset.sha===sha));
     const node=sha&&list.querySelector('[data-sha="'+CSS.escape(sha)+'"]');
-    if(node)node.scrollIntoView({block:'nearest',inline:'nearest'});
+    if (node && focusKey!==lastFocus && state.s.mode==='history' && list.getClientRects().length) {
+      const rowTop = node.parentElement.offsetTop;
+      if (rowTop < list.scrollTop || rowTop + node.offsetHeight > list.scrollTop + list.clientHeight) {
+        list.scrollTop = Math.max(0,rowTop - list.clientHeight/2);
+      }
+    }
+    lastFocus=focusKey;
   });
 }

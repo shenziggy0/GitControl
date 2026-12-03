@@ -112,3 +112,43 @@
   --amber: #81571b;
   --amber-well: #fbefda;
 }
+
+/* iPad-style navigation is translucent. Lists and source code use the opaque
+   group colors so line numbers, selection and fine print stay legible. */
+:root {
+  --ios-bg:#f2f3f8;
+  --ios-group:#fff;
+  --ios-inset:#f2f3f7;
+  --ios-hairline:rgb(48 55 78 / 11%);
+  --ios-separator:rgb(48 55 78 / 19%);
+  --ios-tint:#1164d9;
+  --ios-fill:rgb(112 123 156 / 12%);
+  --ios-blue-soft:#e5efff;
+  --ios-glass:rgb(255 255 255 / 76%);
+  --ios-glass-solid:#fafbfe;
+  --ios-rim:rgb(255 255 255 / 96%);
+  --ios-shadow:0 1px 3px rgb(33 48 78 / 7%),0 5px 16px rgb(33 48 78 / 6%);
+  --ios-label-2:#5b6474;
+  --ios-library:#e6ebf4;
+  --ios-library-wash:#f0f2f8;
+  --ios-selected:#1664d7;
+  --ios-selected-label:#fff;
+}
+:root[data-theme="dark"] {
+  --ios-bg:#171920;
+  --ios-group:#242730;
+  --ios-inset:#2d303a;
+  --ios-hairline:rgb(205 215 239 / 10%);
+  --ios-separator:rgb(205 215 239 / 19%);
+  --ios-tint:#84b5ff;
+  --ios-fill:rgb(177 188 219 / 12%);
+  --ios-blue-soft:#293c5a;
+  --ios-glass:rgb(55 59 71 / 82%);
+  --ios-glass-solid:#343842;
+  --ios-rim:rgb(255 255 255 / 14%);
+  --ios-shadow:0 1px 3px rgb(0 0 0 / 20%),0 6px 18px rgb(0 0 0 / 14%);
+  --ios-label-2:#b4bac7;
+  --ios-library:#202633;
+  --ios-library-wash:#282b34;
+  --ios-selected:#2f62ae;
+}

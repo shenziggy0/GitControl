@@ -3,8 +3,8 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 export function workbenchSession() {
   return {
     commitDraft: '', commitError: '', commitBusy: false, commitRequest: null, lastCommit: null,
-    rightDiff: null, summaries: {}, summaryError: '', sync: null,
-    snapshots: null, snapshotList: null, snapshotName: ''
+    summaries: {}, sync: null,
+    snapshots: null, snapshotName: ''
   };
 }
 
@@ -29,9 +29,6 @@ export function workbench(compactLayout) {
     get selectedText() {
       const count = new Set(this.s.selected.map(file => file.path)).size;
       return count + ' 个文件' + (count !== this.s.selected.length ? ' · ' + this.s.selected.length + ' 组改动' : '');
-    },
-    get rightPreview() {
-      return !this.compactWorkbench && this.s.view === 'status' ? this.s.rightDiff : null;
     },
     get syncStatus() {
       if (!this.s.repo?.remotes.length) return '这个仓库目前只保存在本机';
@@ -84,16 +81,10 @@ export function workbench(compactLayout) {
       });
     },
     openChildChanges(path) {
-      return this.openChild(this.projectId, path, () => {
-        this.showStatus();
-        this.$nextTick(() => {
-          this.$refs.changes.scrollIntoView({ block:'nearest' });
-          this.$refs.changes.focus({ preventScroll:true });
-        });
-      });
+      return this.openChild(this.projectId, path, () => this.openReview());
     },
     openChildSync(path) {
-      return this.openChild(this.projectId, path, () => {this.showStatus(); this.openSync(true);});
+      return this.openChild(this.projectId, path, () => this.openSync(true));
     },
     async submitSelected() {
       const state = this.s;
@@ -121,14 +112,6 @@ export function workbench(compactLayout) {
         state.commitError = String(error);
         if (/待核查|已生成/.test(state.commitError)) state.commitUncertain = true;
       } finally { state.commitBusy = false; }
-    },
-    async openCommitOid(oid) {
-      const id = this.projectId;
-      try {
-        const commit = this.s.all.find(commit => commit.sha === oid)
-          || await invoke('repo_commit_summary', {projectId:id, oid});
-        if (this.projectId === id) await this.inspect(commit);
-      } catch (error) { if (this.projectId === id) this.report(error); }
     },
     async recheckCommit() {
       const state = this.s;
@@ -190,19 +173,6 @@ export function workbench(compactLayout) {
       } catch (error) { detail.error = String(error); }
       finally { detail.pending = false; }
     },
-    nextDiff(detail) {
-      const list = this.changeGroups.flatMap(group => group.files);
-      const index = list.findIndex(file => file.path === detail.file.path && file.group === detail.file.group);
-      if (index < 0 || index >= list.length - 1) return;
-      if (this.detailOpen && this.detailView === detail) this.backFromDetail();
-      this.viewPatch(list[index + 1], null);
-    },
-    hasNextDiff(detail) {
-      if (!detail?.file || detail.oid) return false;
-      const list = this.changeGroups.flatMap(group => group.files);
-      const index = list.findIndex(file => file.path === detail?.file.path && file.group === detail?.file.group);
-      return index >= 0 && index < list.length - 1;
-    },
     async lookupLine(detail, line, oldSide) {
       const number = oldSide ? line.old : line.new;
       detail.lookup = { pending:true, error:'', value:null, line, oldSide };
@@ -230,6 +200,7 @@ export function workbench(compactLayout) {
     async openSync(pushing) {
       const id = this.projectId;
       const state = this.s;
+      this.openTool('sync');
       if (state.sync?.busy) return;
       state.sync = { pushing, pending:true, busy:false, error:'', result:null };
       const view = state.sync;
@@ -312,7 +283,7 @@ export function workbench(compactLayout) {
     async openCrossHit(hit) {
       const show = () => {
         if (hit.commit) this.inspect(hit.commit);
-        else if (hit.ref?.kind === 'remote' && !this.cloud.some(ref => ref.name === hit.ref.name)) this.openCommitOid(hit.ref.oid);
+        else if (hit.ref?.kind === 'remote' && !this.cloud.some(ref => ref.name === hit.ref.name)) this.openTimeline(hit.ref.oid);
         else if (hit.ref) this.branchView(hit.ref, hit.ref.kind === 'remote');
       };
       const source = hit.repository;
@@ -326,6 +297,8 @@ export function workbench(compactLayout) {
     },
     async showSnapshots() {
       const state = this.s;
+      this.openTool('snapshots');
+      if (state.snapshots?.busy) return;
       state.snapshots = { busy:false, error:'', items:null, target:null, file:null, selected:null };
       this.$nextTick(() => { if (this.s === state) this.$refs.snapshotPanel?.scrollIntoView({block:'nearest'}); });
       await this.reloadSnapshots(state, this.projectId);

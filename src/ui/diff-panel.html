@@ -3,13 +3,7 @@
     <div><h2 x-text="DIFF_DETAIL?.title"></h2><p class="authorline" x-text="DIFF_DETAIL?.label"></p></div>
     <div class="inline-actions">
       <button class="prompt" x-show="DIFF_DETAIL?.patch" @click="DIFF_DETAIL.raw=!DIFF_DETAIL.raw" x-text="DIFF_DETAIL?.raw?'易读差异':'原始补丁'"></button>
-      <button class="prompt" x-show="!!rightPreview && DIFF_DETAIL===rightPreview" @click="s.rightDiff=null">提交图</button>
     </div>
-  </div>
-  <div class="inline-actions diff-actions" x-show="DIFF_DETAIL?.file&&!DIFF_DETAIL?.oid">
-    <button class="prompt" :disabled="s.commitBusy||!currentPatchChange(DIFF_DETAIL)||DIFF_DETAIL?.file.group==='conflict'"
-      @click="toggleFile(currentPatchChange(DIFF_DETAIL))" x-text="DIFF_DETAIL?.file&&isSelected(DIFF_DETAIL.file)?'移出本次提交':'加入本次提交'"></button>
-    <button class="prompt" x-show="hasNextDiff(DIFF_DETAIL)" @click="nextDiff(DIFF_DETAIL)">下一个文件</button>
   </div>
   <p class="authorline" role="status" x-show="DIFF_DETAIL?.pending||DIFF_DETAIL?.error" x-text="DIFF_DETAIL?.error||'正在读取差异…'"></p>
   <p class="authorline" x-show="DIFF_DETAIL?.patch?.truncated">仅显示部分内容</p>

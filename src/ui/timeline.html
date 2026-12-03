@@ -1,0 +1,113 @@
+<section class="tl-root" x-ref="timelineRoot" aria-label="提交时间线"
+  :class="{'tl-compact-detail':s.timeline.compactDetail,'tl-hide-records':s.timeline.hidden==='records','tl-hide-inspector':s.timeline.hidden==='inspector'}">
+  <header class="tl-map">
+    <div class="tl-map-heading">
+      <div class="tl-title-block">
+        <h1>提交时间线</h1>
+        <div class="tl-context">
+          <span class="tl-branch"><i data-lucide="git-branch"></i><span x-text="timelineScopeLabel()"></span></span>
+          <span aria-hidden="true">·</span><span x-text="history.length+' 次提交'"></span>
+          <span aria-hidden="true">·</span><span x-text="(s.repo?.tags?.length||0)+' 个仓库标签'"></span>
+        </div>
+      </div>
+      <div class="tl-tools" role="group" aria-label="时间线面板">
+        <button type="button" @click="timelinePane('records')" :aria-pressed="s.timeline.hidden!=='records'" aria-label="显示或收起提交记录" title="显示或收起提交记录"><i data-lucide="panel-left"></i></button>
+        <button type="button" @click="timelinePane('inspector')" :aria-pressed="s.timeline.hidden!=='inspector'" aria-label="显示或收起提交检查器" title="显示或收起提交检查器"><i data-lucide="panel-right"></i></button>
+      </div>
+    </div>
+    <section class="tl-versions" x-show="timelineRail.length||s.repo?.tags?.length" aria-label="版本轨迹">
+      <div class="tl-version-heading">
+        <span class="tl-version-icon" aria-hidden="true"><i data-lucide="tag"></i></span>
+        <div><h2>版本轨迹</h2><span class="tl-dates" x-text="timelineDates"></span></div>
+      </div>
+      <span class="tl-rail-empty" x-show="!timelineRail.length">当前范围没有版本标签</span>
+      <div class="tl-rail" x-show="timelineRail.length" aria-label="版本定位" :style="{'--stations':Math.max(1,timelineRail.length)}">
+        <template x-for="station in timelineRail" :key="station.oid">
+          <button class="tl-station" type="button" @click="openTimeline(station.oid)" :title="station.label+' · '+station.oid"
+            :aria-label="'定位 '+station.label+' · '+short(station.oid)" :aria-pressed="station.oid===s.focusSha">
+            <i aria-hidden="true"></i><span x-text="station.label"></span>
+          </button>
+        </template>
+      </div>
+      <label class="tl-tag-select" x-show="s.repo?.tags?.length" title="定位仓库版本标签">
+        <span>所有标签</span><i data-lucide="chevron-down"></i>
+        <select aria-label="定位仓库版本标签" @change="if($el.value){openTimeline($el.value);$el.selectedIndex=0}">
+          <option value="">定位标签…</option>
+          <template x-for="tag in s.repo?.tags||[]" :key="tag.name">
+            <option :value="tag.oid||''" :disabled="!tag.oid||tag.unavailable" x-text="tag.name+(tag.oid&&!tag.unavailable?'':' · 不可定位')"></option>
+          </template>
+        </select>
+      </label>
+    </section>
+  </header>
+  <div class="tl-alerts" x-show="s.timeline.message||s.timeline.historyError||remoteChecks.some(r=>r.error||r.history_error)">
+    <p role="status" x-show="s.timeline.message"><span x-text="s.timeline.message"></span><button type="button" @click="s.timeline.message=''" aria-label="关闭提示" title="关闭提示"><i data-lucide="x"></i></button></p>
+    <p role="alert" x-show="s.timeline.historyError"><span x-text="s.timeline.historyError"></span><button type="button" @click="updateGraph(projectId)" :disabled="s.graphBusy">重新读取历史</button></p>
+    <template x-for="remote in remoteChecks.filter(r=>r.error||r.history_error)" :key="remote.name"><p role="status" x-text="remoteText(remote)"></p></template>
+  </div>
+  <div class="tl-panes" x-ref="timelinePanes" :style="{'--tl-left':s.timeline.fraction+'fr','--tl-right':(1-s.timeline.fraction)+'fr'}">
+    <section class="tl-ledger" aria-label="提交记录">
+      <div class="tl-list-head"><h2>提交记录</h2>
+        <div class="tl-segment" role="group" aria-label="筛选记录">
+          <button type="button" :aria-pressed="!s.timeline.tagged" @click="s.timeline.tagged=false;timelineFilterChanged()">全部</button>
+          <button type="button" :aria-pressed="s.timeline.tagged" @click="s.timeline.tagged=true;timelineFilterChanged()">有标签</button>
+        </div>
+      </div>
+      <label class="tl-search"><i data-lucide="search"></i><input x-ref="timelineSearch" type="search" aria-label="筛选时间线" placeholder="搜索提交说明、标签或哈希" :value="s.timeline.query" @input="s.timeline.query=$el.value;timelineFilterChanged()"></label>
+      <div class="historyscroll tl-records" x-ref="historyList" id="history-list" :aria-busy="s.graphBusy" x-show="timelineVisible.length"></div>
+      <div class="tl-empty" x-show="!timelineVisible.length">
+        <i data-lucide="git-graph"></i>
+        <strong x-text="s.graphBusy?'正在读取提交历史…':s.timeline.historyError?'无法读取提交历史':s.timeline.query||s.timeline.tagged?'没有匹配的提交':s.repo?.head?'当前范围没有可读的提交':'仓库尚无提交'"></strong>
+        <button type="button" x-show="s.timeline.query||s.timeline.tagged" @click="clearTimelineFilter()">清除筛选</button>
+        <button type="button" x-show="!s.repo?.head&&!s.graphBusy&&!s.timeline.historyError&&!s.timeline.query&&!s.timeline.tagged" @click="openReview()">查看工作区改动</button>
+      </div>
+      <nav class="tl-pages" aria-label="提交记录分页" x-show="timelineVisible.length">
+        <span x-text="pageRange"></span>
+        <button type="button" :disabled="s.page===0" @click="turnPage(-1)" title="上一页" aria-label="上一页"><i data-lucide="chevron-left"></i></button>
+        <button type="button" :disabled="s.page+1>=pageCount" @click="turnPage(1)" title="下一页" aria-label="下一页"><i data-lucide="chevron-right"></i></button>
+      </nav>
+    </section>
+    <div class="tl-divider" role="separator" tabindex="0" aria-label="调整记录与检查器宽度" aria-orientation="vertical" aria-valuemin="29" aria-valuemax="72" :aria-valuenow="Math.round(s.timeline.fraction*100)"
+      @pointerdown="resizeTimeline($event)" @pointermove="moveTimeline($event)" @pointerup="endTimeline()" @pointercancel="endTimeline()" @lostpointercapture="endTimeline()" @keydown="timelineResizeKey($event)"></div>
+    <aside class="tl-inspector" x-ref="timelineInspector" aria-label="提交检查器">
+      <button class="tl-back" type="button" tabindex="0" x-ref="timelineBackButton" data-tl-focus="return"
+        x-show="s.timeline.patch||s.timeline.parents.length||compactWorkbench" @click="timelineBack()"><i data-lucide="arrow-left"></i>
+        <span x-text="s.timeline.patch?'返回提交详情':s.timeline.parents.length?'返回上一条提交':'返回提交记录'"></span>
+      </button>
+      <div x-show="s.timeline.patch" class="tl-patch"><!-- timeline-diff --></div>
+      <div class="tl-detail" x-show="!s.timeline.patch&&timelineCommit">
+        <div class="tl-caption"><span>提交详情</span> <button class="tl-copy" type="button" @click="copyTimelineOid()" :title="'复制完整提交号 · '+(timelineCommit?.sha||'')" aria-label="复制完整提交号"><code :title="timelineCommit?.sha" x-text="short(timelineCommit?.sha)"></code></button></div>
+        <h2 class="tl-subject" x-text="timelineCommit?.subject"></h2>
+        <div class="tl-chips">
+          <template x-for="ref in timelineRefs" :key="ref.kind+'/'+ref.name"><span :title="ref.kind==='local'?'本地分支':ref.kind==='remote'?'云端分支':'标签'" x-text="ref.name" :class="'tl-ref-'+ref.kind"></span></template>
+        </div>
+        <dl class="tl-facts">
+          <div><dt>作者</dt><dd x-text="timelineCommit?.author"></dd></div>
+          <div><dt>提交日期</dt><dd><time x-text="timelineCommit?.date"></time></dd></div>
+          <div><dt>父提交</dt><dd><span x-show="!timelineCommit?.parents">初始提交</span>
+            <template x-for="parent in timelineCommit?.parents?.split(' ').filter(Boolean)||[]" :key="parent">
+              <button class="tl-parent" type="button" tabindex="0" :data-tl-focus="'parent/'+parent" :title="'定位 '+parent" @click="timelineParent(parent)"><code x-text="short(parent)"></code><i data-lucide="arrow-up-right"></i></button>
+            </template>
+          </dd></div>
+        </dl>
+        <p class="tl-compare" x-show="timelineCommit?.parents.includes(' ')">文件差异相对第一父提交</p>
+        <div class="tl-files-heading"><h3>变更文件 <small x-text="s.timeline.detail?.files?.length??''"></small></h3>
+          <span class="tl-counts" x-show="timelineTotals.text"><b x-text="'+'+timelineTotals.plus"></b><em x-text="'−'+timelineTotals.minus"></em></span>
+        </div>
+        <p class="tl-state" role="status" x-show="s.timeline.detail?.pending">正在读取文件…</p>
+        <p class="tl-state" role="alert" x-show="s.timeline.detail?.error"><span x-text="s.timeline.detail?.error"></span> <button class="tl-parent" @click="loadTimelineDetail()">重试</button></p>
+        <p class="tl-state" x-show="s.timeline.detail?.files?.length===0">此提交没有文件改动。</p>
+        <div class="tl-files">
+          <template x-for="file in s.timeline.detail?.files||[]" :key="file.path">
+            <button class="tl-file" type="button" tabindex="0" @click="timelineFile(file)" :title="'查看差异 · '+file.path" :data-tl-focus="'file/'+file.path">
+              <span class="tl-file-icon" aria-hidden="true"><i data-lucide="file-text"></i></span><span class="tl-file-name"><span x-text="file.path.split('/').pop()"></span><small x-show="file.path.includes('/')" x-text="file.path.slice(0,file.path.lastIndexOf('/'))"></small></span>
+              <span x-show="file.plus==='-'||file.minus==='-'" class="tl-binary">二进制</span>
+              <span class="tl-counts" x-show="file.plus!=='-'&&file.minus!=='-'"><b x-text="'+'+file.plus"></b><em x-text="'−'+file.minus"></em></span><i class="tl-file-arrow" data-lucide="chevron-right"></i>
+            </button>
+          </template>
+        </div>
+      </div>
+      <div class="tl-empty" x-show="!timelineCommit"><i data-lucide="git-commit-horizontal"></i><span>选择提交查看详情</span></div>
+    </aside>
+  </div>
+</section>

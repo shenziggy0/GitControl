@@ -3,12 +3,18 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
-  ChevronLeft, ChevronRight, ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, Files,
+  ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff,
   FileText, FolderGit2, FolderOpen, GitBranch, GitCommitHorizontal, GitCompareArrows,
-  GitGraph, GitPullRequest, History, Layers, LayoutDashboard, ListFilter, MessageSquare, Monitor, Moon, PanelLeft, PanelRight,
-  Plus, RefreshCw, Search, Square, SquareTerminal, Sun, Tag, X
+  GitGraph, History, Layers, ListFilter, MessageSquare, PanelLeft, PanelRight,
+  Plus, RefreshCw, Search, Settings2, Square, SquareTerminal, Tag, X
 } from 'lucide';
 import template from './workspace.html?raw';
+import timelineTemplate from './timeline.html?raw';
+import reviewTemplate from './review.html?raw';
+import portfolioTemplate from './portfolio.html?raw';
+import { timeline, timelineSession } from './timeline.js';
+import { review, reviewSession } from './review.js';
+import { portfolio, portfolioSession } from './portfolio.js';
 import diffTemplate from './diff-panel.html?raw';
 import { workbench, workbenchSession } from './workbench.js';
 import { mountGraph } from './graph.js';
@@ -17,18 +23,17 @@ import { showTerminal, closeTerminal, updateTerminalAppearance } from './termina
 
 const agentLoginTerminal = 'antigravity-login';
 import './style.css';
+import './workstation.css';
+import './timeline.css';
+import './review.css';
 
 const PAGE_SIZE = 60;
 let selectionQueue = Promise.resolve();
 let searchTrigger = null;
 let searchExit = null;
-let viewEntrance = null;
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const compactLayout = matchMedia('(max-width: 960px)');
-const desktopPanes = ['sidebar', 'editor', 'history'];
-const minimumColumnWidths = [180, 260, 210];
-const columnKeyboardStep = 24;
 const appearanceKey = 'gitcontrol.appearance';
 const groups = [
   {id:'staged', label:'已暂存'}, {id:'unstaged', label:'未暂存'},
@@ -37,11 +42,11 @@ const groups = [
 
 function session() {
   return {
-    view:'status', detailTrail:[], statusScroll:0, chat:false, chatOrigin:null, chatCommit:null, term:false, messages:[], draft:'', running:null, selected:[],
-    repo:null, discovery:null, childrenOpen:true, remotes:{}, counts:{}, error:'', refreshing:false, refreshingRemote:false, dirty:false, remoteDirty:false,
-    all:[], revision:0, graphBusy:false, historyKey:null, headFiles:null, headFilesError:false, headFilesOpen:false,
+    mode:'history', tool:null, toolOrigin:'history', chatCommit:null, term:false, messages:[], draft:'', running:null, selected:[],
+    repo:null, discovery:null, remotes:{}, counts:{}, error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, dirty:false, remoteDirty:false,
+    all:[], revision:0, graphBusy:false, historyKey:null,
     scope:'all', page:0, focusSha:null, focusSerial:0,
-    ...workbenchSession()
+    ...workbenchSession(), ...timelineSession(), ...reviewSession(), ...portfolioSession()
   };
 }
 
@@ -74,10 +79,8 @@ function branchPairs(s) {
 }
 
 Alpine.data('workspace',()=>Object.defineProperties({
-  projects:[], sessions:{}, projectId:null, empty:session(), projectsOpen:true,
-  branchesOpen:true, remotesOpen:false, tagsOpen:false, palette:false, query:'', notice:'',
-  pane:'editor', appearance:'system', selectedSearchKey:null, loadingProjects:isTauri(),
-  collapsedPanes:[], columnFractions:[1/3, 1/3, 1/3], columnDrag:null,
+  projects:[], sessions:{}, projectId:null, empty:session(), menu:false,
+  palette:false, query:'', notice:'', appearance:'system', selectedSearchKey:null, loadingProjects:isTauri(),
   agentOptions:[], selectedAgent:'', scanningAgents:false, switchingAgent:false, lastAgentScan:0,
   agentLoginError:'', agentTerminalMode:false,
   renderAgentMarkdown,
@@ -85,32 +88,18 @@ Alpine.data('workspace',()=>Object.defineProperties({
   get project(){return this.projects.find(p=>p.id===this.projectId)},
   get selectedAgentOption(){return this.agentOptions.find(option=>option.kind===this.selectedAgent);},
   get s(){return this.sessions[this.projectId]||this.empty},
-  get visiblePane() {
-    if (compactLayout.matches) return this.pane;
-    if (this.isPaneShown('editor')) return 'editor';
-    return this.isPaneShown(this.pane) ? this.pane : desktopPanes[this.visibleColumns[0]];
+  get scopeLabel(){
+    if (this.s.scope==='head') return this.s.repo?.head ? 'HEAD · '+this.short(this.s.repo.head) : 'HEAD';
+    return this.s.scope==='all' ? '所有分支' : this.s.scope.slice(this.s.scope.indexOf('/')+1);
   },
-  get visibleColumns() {
-    return desktopPanes.flatMap((pane, index) => this.isPaneShown(pane) ? [index] : []);
-  },
-  get visibleColumnTotal() {
-    return this.visibleColumns.reduce((total, index) => total + this.columnFractions[index], 0);
-  },
-  get columnTracks() {
-    const total = this.visibleColumnTotal;
-    const tracks = this.visibleColumns.map(index => `minmax(0, ${this.columnFractions[index] / total}fr)`);
-    return { '--pane-tracks': tracks.join(' var(--divider-width) ') };
+  get toolTitle(){return {branches:'分支与远端位置',snapshots:'工作树快照',chat:'Agent 问答',sync:'同步预览'}[this.s.tool]||'';},
+  get cloudStatus(){
+    if (!this.s.repo?.remotes.length) return '仅本地';
+    if (this.remoteChecks.some(r=>r.error || r.history_error)) return '远端核对异常';
+    if (this.remoteChecks.some(r=>r.pending || !r.timestamp)) return '正在核对远端';
+    return '已核对远端';
   },
   get active(){return this.s.repo?.kind==='git'&&!this.s.error},
-  get discoveryText(){
-    const scan=this.s.discovery;
-    if (!scan||scan.busy) return '正在扫描两层子目录…';
-    if (scan.error) return scan.error;
-    const {repositories,unreadableCount}=scan.result;
-    if (unreadableCount) return `已发现 ${repositories.length} 个仓库，有 ${unreadableCount} 个目录未能检查。`;
-    if (!repositories.length) return '已检查此文件夹下两层目录，发现 0 个 Git 仓库。';
-    return `发现 ${repositories.length} 个仓库`;
-  },
   get projectGroups(){
     const projectsByPath=new Map(this.projects.map(project=>[project.path,project]));
     const owners=new Map();
@@ -138,18 +127,6 @@ Alpine.data('workspace',()=>Object.defineProperties({
   },
   get cloud(){return Object.values(this.s.remotes).flatMap(r=>r.refs)},
   get remoteChecks(){return (this.s.repo?.remotes||[]).map(name=>this.s.remotes[name]||{name,refs:[],pending:true});},
-  get cloudCountText(){
-    const checks=this.remoteChecks;
-    if (!checks.length) return '未配置远端';
-    const verified=checks.filter(r=>r.timestamp&&!r.pending&&!r.error).length;
-    if (verified===checks.length) return String(this.cloud.length);
-    if (checks.some(r=>r.pending)) {
-      if (this.s.lastCloudCount!=null) return this.s.lastCloudCount+' · 更新中';
-      return verified ? '已核对 '+verified+'/'+checks.length+' 个远端 · 查询中' : '查询中';
-    }
-    if (verified) return '已核对 '+verified+'/'+checks.length+' 个远端';
-    return checks.every(r=>r.timestamp) ? '上次核对 '+this.cloud.length+' 个 · 更新失败' : '未能核对';
-  },
   get refs(){return [
     ...(this.s.repo?.local||[]).map(r=>({...r,kind:'local'})),
     ...this.cloud.map(r=>({...r,kind:'remote'}))
@@ -160,44 +137,6 @@ Alpine.data('workspace',()=>Object.defineProperties({
     Object.values(this.s.remotes).some(r=>r.timestamp&&!r.error&&ref.name.startsWith(r.name+'/')&&!r.refs.some(x=>x.name===ref.name)))},
   get changeGroups(){return groups.map(group=>({...group,files:(this.s.repo?.files||[]).filter(f=>f.group===group.id)}))},
   get fileCount(){return new Set((this.s.repo?.files||[]).map(f=>f.path)).size},
-  get headCommit(){return this.s.all.find(c=>c.sha===this.s.repo?.head)},
-  get detailView(){return this.s.detailTrail.at(-1);},
-  get detailOpen(){return this.detailView?.view===this.s.view;},
-  get viewedBranch(){
-    const branch=this.detailView?.branch;
-    if (!branch) return null;
-    return (branch.cloud ? this.cloud : this.s.repo?.local||[]).find(ref=>ref.name===branch.name)||null;
-  },
-  get branchCommit(){return this.s.all.find(c=>c.sha===this.viewedBranch?.oid);},
-  get workingBranchText(){
-    const name=this.s.repo?.branch;
-    const branch=this.detailView?.branch;
-    if (name) return !branch?.cloud&&branch?.name===name ? '当前工作分支' : '当前工作分支 '+name;
-    const head=this.s.repo?.head;
-    return head ? '当前工作位置 · 分离 HEAD '+this.short(head) : '当前仓库尚无提交';
-  },
-  get historyTip(){
-    if (this.s.scope==='all') return null;
-    const tip=this.refs.find(r=>r.kind+'/'+r.name===this.s.scope);
-    return tip?.available===false ? null : tip?.oid;
-  },
-  get history(){
-    if (!this.active) return [];
-    if (this.s.scope==='all') return this.s.all;
-    const tip=this.historyTip;
-    if (!tip) return [];
-    const byId = new Map(this.s.all.map(c=>[c.sha,c]));
-    const seen = new Set(), pending = [tip];
-    while(pending.length){
-      const oid = pending.pop();
-      if (seen.has(oid)) continue;
-      seen.add(oid);
-      for (const parent of byId.get(oid)?.parents.split(' ')||[]) if(parent) pending.push(parent);
-    }
-    return this.s.all.filter(c=>seen.has(c.sha));
-  },
-  get pageCount(){return Math.ceil(this.history.length/PAGE_SIZE)},
-  get pageRange(){return (this.s.page*PAGE_SIZE+1)+'–'+Math.min((this.s.page+1)*PAGE_SIZE,this.history.length)+' / '+this.history.length},
   get matches(){
     if (!this.palette) return [];
     const q=this.query.trim().toLowerCase();
@@ -252,17 +191,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
     }
     mountGraph(this,Alpine,PAGE_SIZE);
-    window.addEventListener('blur', () => this.stopColumnDrag());
-    compactLayout.addEventListener('change', event => {
-      this.stopColumnDrag();
-      const right = this.s.rightDiff;
-      this.compactWorkbench = event.matches;
-      if (event.matches && right && this.isPaneShown('history') && this.s.view==='status') {
-        this.s.rightDiff = null;
-        const detail = this.openDetail(right);
-        if (detail?.pending) this.loadDiff(detail);
-      }
-    });
+    compactLayout.addEventListener('change', event => { this.compactWorkbench=event.matches; });
     if (!isTauri()) return;
     try {
       await listen('workspace-changed',({payload})=>{if(payload===this.projectId)this.refresh(payload,false)});
@@ -289,112 +218,27 @@ Alpine.data('workspace',()=>Object.defineProperties({
     document.documentElement.dataset.theme=this.appearance==='system' ? (systemDark.matches?'dark':'light') : this.appearance;
     updateTerminalAppearance();
   },
-  goPane(pane){
-    const editorWasVisible=this.visiblePane==='editor';
-    if (editorWasVisible && pane!=='editor') this.rememberEditorScroll();
-    this.pane=pane;
-    if (!compactLayout.matches) this.setDesktopPane(pane, true);
-    if (pane!=='editor' || (!compactLayout.matches && editorWasVisible)) return;
-    const s=this.s, view=s.view, detail=this.detailView;
-    this.$nextTick(()=>{
-      if (this.s!==s || this.pane!=='editor' || this.palette) return;
-      if (!editorWasVisible && s.view===view && this.detailView===detail) {
-        const buffer=this.editorBuffer(view);
-        if (buffer) buffer.scrollTop=view==='status' ? s.statusScroll : detail?.scroll??0;
-      }
-      this.$refs.editor.focus({preventScroll:true});
-    });
-  },
   report(error){this.notice=String(error);},
-  isPaneShown(pane) {
-    return !this.collapsedPanes.includes(pane);
-  },
-  setDesktopPane(pane, shown) {
-    if (shown === this.isPaneShown(pane) || (!shown && this.visibleColumns.length === 1)) return;
-    this.stopColumnDrag();
-    if (pane === 'editor' && !shown) this.rememberEditorScroll();
-    this.collapsedPanes = shown
-      ? this.collapsedPanes.filter(name => name !== pane)
-      : this.collapsedPanes.concat(pane);
-  },
-  toggleDesktopPane(pane) {
-    this.setDesktopPane(pane, !this.isPaneShown(pane));
-  },
-  nextVisibleColumn(index) {
-    return this.visibleColumns.find(column => column > index);
-  },
-  columnPercent(index) {
-    return Math.round(100 * this.columnFractions[index] / this.visibleColumnTotal);
-  },
-  columnSpace(divider) {
-    return divider.parentElement.clientWidth - divider.offsetWidth * (this.visibleColumns.length - 1);
-  },
-  resizeColumns(index, original, distance, width) {
-    const nextIndex = this.nextVisibleColumn(index);
-    const visibleTotal = this.visibleColumnTotal;
-    const pairTotal = original[index] + original[nextIndex];
-    // A smaller window may already put a column below its drag limit.
-    // Let it grow from that width without snapping on the first movement.
-    const minimum = position => Math.min(original[position], minimumColumnWidths[position] * visibleTotal / width);
-    const first = Math.max(minimum(index), Math.min(pairTotal - minimum(nextIndex),
-      original[index] + distance * visibleTotal / width));
-    const next = original.slice();
-    next[index] = first;
-    next[nextIndex] = pairTotal - first;
-    this.columnFractions = next;
-  },
-  startColumnDrag(event, index) {
-    if (event.button !== 0 || compactLayout.matches || this.columnDrag) return;
-    const divider = event.currentTarget;
-    const width = this.columnSpace(divider);
-    if (width <= 0) return;
-    event.preventDefault();
-    divider.focus({preventScroll:true});
-    divider.setPointerCapture(event.pointerId);
-    divider.setAttribute('data-dragging', '');
-    this.columnDrag = {
-      divider, pointerId:event.pointerId, index, startX:event.clientX,
-      width, original:this.columnFractions.slice(),
-    };
-  },
-  moveColumnDrag(event) {
-    const drag = this.columnDrag;
-    if (drag?.pointerId !== event.pointerId) return;
-    if (!(event.buttons & 1)) {
-      this.stopColumnDrag(event);
-      return;
+  openTool(name){
+    const s=this.s;
+    this.menu=false;
+    if (s.mode!=='tools') {
+      s.toolOrigin=s.mode;
+      if (s.mode==='history' && this.active) this.saveTimelinePosition();
+      if (s.mode==='review') this.saveReviewPosition();
     }
-    this.resizeColumns(drag.index, drag.original, event.clientX - drag.startX, drag.width);
+    s.mode='tools';
+    s.tool=name;
+    this.$nextTick(()=>{if(this.s===s && s.mode==='tools') document.getElementById('gc-tool-heading')?.focus({preventScroll:true});});
   },
-  stopColumnDrag(event) {
-    const drag = this.columnDrag;
-    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
-    this.columnDrag = null;
-    drag.divider.removeAttribute('data-dragging');
-    if (drag.divider.hasPointerCapture(drag.pointerId)) drag.divider.releasePointerCapture(drag.pointerId);
-  },
-  resizeColumnWithKey(event, index) {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    const width = this.columnSpace(event.currentTarget);
-    if (compactLayout.matches || width <= 0) return;
-    event.preventDefault();
-    this.stopColumnDrag();
-    const distance = event.key === 'ArrowLeft' ? -columnKeyboardStep : columnKeyboardStep;
-    this.resizeColumns(index, this.columnFractions, distance, width);
+  leaveTool(){
+    const s=this.s;
+    s.mode=s.toolOrigin==='review'?'review':'history';
+    if (s.mode==='history' && this.active) this.restoreTimelinePosition();
+    if (s.mode==='review') this.refreshReview(this.projectId);
+    this.$nextTick(()=>{if(this.s===s && s.mode==='review') document.getElementById('gc-workspace')?.focus({preventScroll:true});});
   },
   short(oid){return oid?.slice(0,7)||'';},
-  trackingText(branch){
-    if(!branch)return this.s.repo?.head?'':'空仓库';
-    if(branch.gone)return '上游已删除';
-    if(this.s.remotes[branch.remote]?.error && this.s.remotes[branch.remote]?.timestamp)return '按上次云端核对结果';
-    if(!branch.merge)return '尚未关联上游';
-    if(branch.counts?.every(n=>n===0))return '已同步';
-    if(branch.counts) {
-      const [ahead,behind]=branch.counts;
-      return [ahead&&'领先 '+ahead,behind&&'落后 '+behind].filter(Boolean).join(' · ');
-    }
-    return '同步状态待核对';
-  },
   remoteText(r){
     const last=r.timestamp?' · '+new Date(r.timestamp*1000).toLocaleString('zh-CN'):'';
     if (r.pending) return r.name+' · 正在核对云端…'+(last?' · 上次成功'+last:'');
@@ -414,15 +258,18 @@ Alpine.data('workspace',()=>Object.defineProperties({
     if (!this.projects.some(item=>item.id===project.id)) this.projects.push(project);
   },
   async selectProject(id,focusTerminal=true){
-    if (compactLayout.matches) this.goPane('editor');
+    if (this.projectId && this.s.mode==='history' && this.active) this.saveTimelinePosition();
+    if (this.projectId && this.s.mode==='review') this.saveReviewPosition();
+    this.menu=false;
     this.notice='';
     if(!this.sessions[id])this.sessions[id]=session();
     this.selectionVersion++;
+    // Switch off the previous input surface before Alpine exposes the next repo.
+    // The new shell is fitted after its dock has taken its final dimensions.
+    if (this.projectId!==id) showTerminal(null,false,document.getElementById('gc-project-terminals'));
     this.projectId=id;
-    if (this.s.repo?.kind==='folder') {
-      this.projectsOpen=true;
-      this.s.childrenOpen=true;
-    }
+    if(this.active && this.s.mode==='history')this.restoreTimelinePosition();
+    if(this.active && this.s.mode==='review')this.restoreReviewScroll();
     this.$nextTick(()=>this.syncTerminal(focusTerminal));
     selectionQueue=selectionQueue.then(()=>invoke('project_select',{projectId:id})).catch(error=>this.report(error));
     await selectionQueue;
@@ -480,11 +327,34 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
     }catch(error){this.report(error);}
   },
-  async refresh(id,network){
+  refresh(id, network=false){
     const s=this.sessions[id];
-    if(!s)return;
-    if (s.refreshing) {s.dirty=true; if(network)s.wantNetwork=true;return;}
+    if (!s) return;
+    s.wantNetwork ||= network;
+    if (s.refreshTask) {
+      s.dirty=true;
+      return s.refreshTask;
+    }
+    // A submit or project switch can overlap a filesystem notification. Its
+    // caller must await the final read, including changes made during the first.
+    s.refreshTask=this.drainStatusReads(id,s);
+    return s.refreshTask;
+  },
+  async drainStatusReads(id,s){
     s.refreshing=true;
+    try {
+      do {
+        s.dirty=false;
+        const network=s.wantNetwork;
+        s.wantNetwork=false;
+        await this.readProjectStatus(id,s,network);
+      } while (s.dirty && this.sessions[id]===s);
+    } finally {
+      s.refreshTask=null;
+      s.refreshing=false;
+    }
+  },
+  async readProjectStatus(id,s,network){
     let repository;
     try{
       repository=await invoke('repo_status',{projectId:id});
@@ -498,21 +368,15 @@ Alpine.data('workspace',()=>Object.defineProperties({
       s.error='';
       for (const name of Object.keys(s.remotes)) if (!repository.remotes.includes(name)) delete s.remotes[name];
       if (repository.kind==='folder') {
-        if (network&&this.projectId===id) {
-          this.projectsOpen=true;
-          s.childrenOpen=true;
-        }
         if (!s.discovery) this.scanChildren(id);
         else if (network && s.discovery.result) this.refreshSummaries(id,s.discovery.result.repositories);
       } else {
         s.discovery=null;
       }
-      this.loadHeadFiles(id,repository.head);
+      this.refreshReview(id);
       this.updateGraph(id);
     } catch(error){s.error=String(error);s.repo=null;s.discovery=null;}
-    finally{s.refreshing=false;}
     if (repository?.kind==='git'&&network) this.refreshRemotes(id);
-    if(s.dirty){const again=s.wantNetwork;s.dirty=false;s.wantNetwork=false;setTimeout(()=>this.refresh(id,!!again),140);}
   },
   async refreshRemotes(id){
     const s=this.sessions[id];
@@ -522,9 +386,6 @@ Alpine.data('workspace',()=>Object.defineProperties({
       do {
         s.remoteDirty=false;
         const names=s.repo.remotes;
-        s.lastCloudCount=names.every(name=>s.remotes[name]?.timestamp)
-          ? names.reduce((count,name)=>count+s.remotes[name].refs.length,0)
-          : null;
         await Promise.allSettled(names.map(async name=>{
           s.remotes[name]={name,refs:[],...s.remotes[name],pending:true};
           const stillConfigured=()=>this.sessions[id]===s&&s.repo?.remotes.includes(name);
@@ -571,216 +432,30 @@ Alpine.data('workspace',()=>Object.defineProperties({
       ...Object.values(s.remotes).flatMap(remote=>remote.refs.filter(ref=>ref.available).map(ref=>ref.oid))
     ].filter(Boolean))).sort();
     const key=tips.join('|');
-    if(s.historyKey===key)return;
+    if(s.historyKey===key){if(!s.graphBusy)this.refreshTimeline(id);return;}
     s.historyKey=key;
     s.graphBusy=true;
+    s.timeline.historyError='';
     try {
       const history=await invoke('repo_history',{projectId:id,tips});
       if(s.historyKey!==key)return;
       s.all=history;
       s.revision++;
-      if(this.projectId===id){
-        if(s.focusSha&&history.some(c=>c.sha===s.focusSha))this.locate(s.focusSha);
-        else s.page=Math.min(s.page,Math.max(0,this.pageCount-1));
-      }
-    } catch(error){if(s.historyKey===key){s.historyKey=null;if(this.projectId===id)this.report(error);}}
-    finally{if(s.historyKey===key||s.historyKey===null)s.graphBusy=false;}
-  },
-  async loadHeadFiles(id,oid){
-    const s=this.sessions[id];
-    if (s.headFilesOid===oid&&!s.headFilesError) return;
-    s.headFilesOid=oid;
-    s.headFiles=null;
-    s.headFilesError=false;
-    s.headFilesOpen=false;
-    if (!oid) return;
-    const request=crypto.randomUUID();
-    s.headFilesRequest=request;
-    try{
-      const files=await invoke('repo_detail',{projectId:id,oid});
-      if (s.headFilesOid===oid&&s.headFilesRequest===request) s.headFiles=files;
-    }catch{
-      if (s.headFilesOid===oid&&s.headFilesRequest===request) s.headFilesError=true;
-    }
+      this.refreshTimeline(id);
+    } catch(error){
+      if(s.historyKey===key){s.historyKey=null;s.timeline.historyError=String(error);}
+    } finally{if(s.historyKey===key||s.historyKey===null)s.graphBusy=false;}
   },
   isSelected(file){return this.s.selected.some(f=>f.path===file.path&&f.group===file.group);},
   toggleFile(file){if(this.s.commitBusy||file.group==='conflict')return;this.s.selected=this.isSelected(file)?this.s.selected.filter(f=>f.path!==file.path||f.group!==file.group):this.s.selected.concat(file);},
-  scopeChanged(){this.s.page=0;this.s.focusSha=null;},
-  turnPage(amount){this.s.page=Math.max(0,Math.min(this.pageCount-1,this.s.page+amount));this.s.focusSha=null;},
-  locate(oid,reveal=false){
-    let index=this.history.findIndex(c=>c.sha===oid);
-    if(index<0&&this.s.scope!=='all'){this.s.scope='all';index=this.history.findIndex(c=>c.sha===oid);}
-    if(index<0){this.report('此提交暂未载入，请刷新后再定位。');return;}
-    this.s.page=Math.floor(index/PAGE_SIZE);
-    this.s.focusSha=oid;
-    this.s.focusSerial++;
-    if (reveal) {
-      this.goPane('history');
-      const s=this.s;
-      this.$nextTick(()=>{
-        if (this.s===s && this.pane==='history' && s.focusSha===oid) this.focusHistory(oid);
-      });
-    }
-  },
-  focusHistory(sha){
-    const row=sha ? this.$refs.historyList.querySelector('[data-sha="'+CSS.escape(sha)+'"]') : null;
-    row?.scrollIntoView({block:'nearest'});
-    const scope=this.$refs.historyScope;
-    (row||(scope.getClientRects().length ? scope : this.$refs.historyTab)).focus({preventScroll:true});
-  },
-  paneOrigin(pane,anchor){
-    const s=this.s;
-    if (pane==='history') {
-      return {pane,scope:s.scope,page:s.page,sha:anchor||s.focusSha,scroll:this.$refs.historyList.scrollTop,revision:s.revision};
-    }
-    if (pane==='sidebar') return {pane,branchKey:anchor};
-    return {pane:'editor',scope:s.scope,page:s.page,sha:s.focusSha,revision:s.revision};
-  },
-  restorePane(origin){
-    const s=this.s;
-    const {pane}=origin;
-    this.goPane(pane);
-    let sha=null;
-    if (origin.scope!=null) {
-      s.scope=origin.scope==='all'||this.refs.some(ref=>ref.kind+'/'+ref.name===origin.scope)
-        ? origin.scope : 'all';
-      const index=origin.sha ? this.history.findIndex(commit=>commit.sha===origin.sha) : -1;
-      s.page=index>=0 ? Math.floor(index/PAGE_SIZE) : Math.min(origin.page,Math.max(0,this.pageCount-1));
-      s.focusSha=sha=index>=0 ? origin.sha : null;
-    }
-    this.$nextTick(()=>{
-      if (this.s!==s || this.pane!==pane || this.palette) return;
-      if (pane==='history') {
-        if (origin.revision===s.revision && s.scope===origin.scope && s.page===origin.page) {
-          this.$refs.historyList.scrollTop=origin.scroll;
-        }
-        this.focusHistory(sha);
-      } else if (pane==='sidebar') {
-        const sidebar=this.$refs.projectSidebar;
-        const branch=origin.branchKey
-          ? sidebar.querySelector('[data-branch-key="'+CSS.escape(origin.branchKey)+'"]') : null;
-        const project=sidebar.querySelector('.project.tree[aria-current="page"]');
-        const target=[branch,project,this.$refs.addProject].find(control=>control?.getClientRects().length);
-        target.scrollIntoView({block:'nearest'});
-        target.focus({preventScroll:true});
-      } else {
-        this.$refs.editor.focus({preventScroll:true});
-      }
-    });
-  },
-  editorBuffer(view){
-    return this.$refs.editor.querySelector('[data-view="'+view+'"]');
-  },
-  rememberEditorScroll(){
-    const s = this.s;
-    const buffer = this.editorBuffer(s.view);
-    if (!buffer?.getClientRects().length) return;
-    if (s.view === 'status') s.statusScroll = buffer.scrollTop;
-    else if (this.detailOpen) this.detailView.scroll = buffer.scrollTop;
-  },
-  showEditorView(view, scroll, direction=1){
-    const s = this.s;
-    const detail=this.detailView;
-    s.view = view;
-    this.$nextTick(() => {
-      if (this.s!==s || s.view!==view || this.detailView!==detail || this.visiblePane!=='editor') return;
-      const buffer = this.editorBuffer(view);
-      if (!buffer) return;
-      buffer.scrollTop = scroll;
-      viewEntrance?.cancel();
-      if (!reducedMotion.matches) viewEntrance=buffer.animate([
-        {opacity:.5,transform:'translateX('+direction*4+'px)'},
-        {opacity:1,transform:'translateX(0)'}
-      ],{duration:150,easing:'cubic-bezier(.2,.78,.25,1)'});
-    });
-  },
-  showStatus(){
-    if (this.s.view === 'status') return;
-    this.rememberEditorScroll();
-    this.showEditorView('status', this.s.statusScroll,-1);
-  },
-  resumeDetail(){
-    if (!this.detailView || this.detailOpen) return;
-    this.rememberEditorScroll();
-    this.showEditorView(this.detailView.view, this.detailView.scroll);
-  },
-  openDetail(detail,origin){
-    const s = this.s;
-    const previousView=s.view;
-    if (this.visiblePane==='editor') this.rememberEditorScroll();
-    origin??=this.paneOrigin(this.visiblePane);
-    this.goPane('editor');
-    if (this.detailOpen && this.detailView.key === detail.key) {
-      if (origin.pane!=='editor') this.detailView.origin=origin;
-      return null;
-    }
-    if (s.view === 'status') s.detailTrail = [];
-    s.detailTrail.push({ ...detail, scroll: 0, origin, previousView });
-    this.showEditorView(detail.view, 0);
-    return this.detailView;
-  },
-  backFromDetail(){
-    const s=this.s;
-    const closed=s.detailTrail.pop();
-    if (!closed) return;
-    const detail = this.detailView;
-    const view=closed.previousView==='chat' || closed.previousView===detail?.view
-      ? closed.previousView : 'status';
-    this.showEditorView(view,view==='status' ? s.statusScroll : detail?.scroll??0,-1);
-    if (closed.origin.pane!=='editor') {
-      this.restorePane(closed.origin);
-    } else {
-      const oid = detail?.commit?.sha ?? detail?.branch?.oid;
-      if (this.detailOpen && oid && s.all.some(commit=>commit.sha===oid)) this.locate(oid);
-      this.$refs.editor.focus({preventScroll:true});
-    }
-  },
-  closeDetail(){
-    this.s.detailTrail = [];
-    this.goPane('editor');
-    this.showEditorView('status', this.s.statusScroll,-1);
-    this.$refs.editor.focus({preventScroll:true});
-  },
-  async inspect(commit,origin){
-    if (!commit) return;
-    const id = this.projectId;
-    const detail = this.openDetail({view:'commit', key:'commit/'+commit.sha, title:this.short(commit.sha), commit, files:null, error:''},origin);
-    if (this.s.all.some(item=>item.sha===commit.sha)) this.locate(commit.sha);
-    if (!detail) return;
-    try {
-      detail.files = await invoke('repo_detail',{projectId:id,oid:commit.sha});
-      detail.error = '';
-    } catch(error) {
-      detail.error = String(error);
-    }
-  },
-  branchView(branch,cloud,origin){
-    const key = (cloud ? 'remote/' : 'local/') + branch.name;
-    this.openDetail({view:'branch', key, title:branch.name, branch:{...branch,cloud}},origin);
-    if (branch.available !== false) this.locate(branch.oid);
-  },
-  async copyBranchOid(){
-    const oid=this.viewedBranch?.oid;
-    if (!oid) return;
-    try {await navigator.clipboard.writeText(oid);this.notice='已复制完整提交号。';}
-    catch(error){this.report(error);}
-  },
-  async viewPatch(file,oid){
-    const key = JSON.stringify([oid, file.group, file.path, file.stamp]);
-    const label = oid ? this.short(oid) : groups.find(group => group.id === file.group)?.label;
-    const next = {view:'diff', key, title:file.path, label, file:{...file}, oid:oid??null,
-      head:this.s.repo?.head??null, pending:true, patch:null, error:'', raw:false, lookup:null};
-    if (!oid && !this.compactWorkbench && this.s.view==='status') {
-      this.setDesktopPane('history', true);
-      this.s.rightDiff=next;
-      await this.loadDiff(this.s.rightDiff);
-      return;
-    }
-    const detail=this.openDetail(next);
-    if (detail) await this.loadDiff(detail);
+  inspect(commit){if(commit?.sha)return this.openTimeline(commit.sha);},
+  branchView(branch,cloud){
+    if (branch?.available===false){this.report('此分支的提交尚未下载。');return;}
+    if (branch) this.timelineBranch((cloud?'remote/':'local/')+branch.name);
   },
   openSearch(trigger){
-    if (this.$refs.agentLoginDialog.open) return;
+    if (document.querySelector('dialog[open]') && !this.palette) return;
+    this.menu=false;
     searchExit?.effect?.target?.remove();
     searchExit?.cancel();
     searchExit=null;
@@ -846,20 +521,11 @@ Alpine.data('workspace',()=>Object.defineProperties({
   choose(key){
     const hit=key&&this.matches.find(item=>item.key===key);
     if (!hit) return;
-    const trigger=searchTrigger;
-    let pane=this.visiblePane;
-    if (!compactLayout.matches) {
-      if (trigger?.closest('.history')) pane='history';
-      else if (trigger?.closest('#project-sidebar')) pane='sidebar';
-    }
-    const anchor=pane==='history' ? trigger?.closest('.graph-row')?.dataset.sha : trigger?.dataset.branchKey;
-    const origin=this.paneOrigin(pane,anchor);
     this.closeSearch(false);
     if(hit.repository){this.openCrossHit(hit);return;}
     if(hit.project)this.selectProject(hit.project,false);
-    if(hit.commit)this.inspect(hit.commit,origin);
-    if(hit.ref)this.branchView(hit.ref,hit.ref.kind==='remote',origin);
-    this.$refs.editor.focus({preventScroll:true});
+    if(hit.commit)this.inspect(hit.commit);
+    if(hit.ref)this.branchView(hit.ref,hit.ref.kind==='remote');
   },
   shortcut(event){
     if(event.isComposing||event.keyCode===229)return;
@@ -877,41 +543,26 @@ Alpine.data('workspace',()=>Object.defineProperties({
   openChat(){
     if (!this.project) return;
     const s=this.s;
-    const pane=this.visiblePane;
-    if (pane==='editor' && s.view==='chat') return;
-    if (pane==='editor') this.rememberEditorScroll();
-    const view=s.view==='chat' ? s.chatOrigin?.view??'status' : s.view;
-    s.chatOrigin={...this.paneOrigin(pane), view};
-    s.chatCommit=pane==='editor' && s.view==='commit' && this.detailOpen
-      ? this.detailView.commit.sha : null;
-    this.goPane('editor');
-    s.chat=true;
-    s.view='chat';
+    if (s.mode==='tools' && s.tool==='chat') return;
+    s.chatCommit=s.mode==='history' && this.active ? s.timeline.detail?.commit?.sha ?? null : null;
+    this.openTool('chat');
     void this.discoverAgents();
+    this.$nextTick(()=>{if(this.s===s && s.tool==='chat') this.$refs.agentInput?.focus({preventScroll:true});});
   },
   toggleChat(){
-    const s=this.s;
-    if (this.visiblePane!=='editor' || s.view!=='chat') {this.openChat();return;}
-    const origin=s.chatOrigin;
-    s.chat=false;
-    s.chatCommit=null;
-    s.chatOrigin=null;
-    const view=origin?.view||'status';
-    this.showEditorView(view,view==='status' ? s.statusScroll : this.detailView?.scroll??0,-1);
-    if (origin) this.restorePane(origin);
+    if (this.s.mode==='tools' && this.s.tool==='chat') this.leaveTool();
+    else this.openChat();
   },
   toggleTerminal(){
     if(!this.project)return;
-    const offscreen=this.visiblePane!=='editor';
-    this.goPane('editor');
-    this.s.term=offscreen||!this.s.term;
+    this.s.term=!this.s.term;
     this.$nextTick(()=>this.syncTerminal());
   },
   openProjectTerminal(){this.s.term=true;this.$nextTick(()=>this.syncTerminal());},
   syncTerminal(stealFocus=true){
     const id=this.projectId;
-    showTerminal(id,this.s.term,this.$refs.terminals,error=>this.report(error),
-      ()=>stealFocus&&this.projectId===id&&this.s.term&&!this.palette&&this.visiblePane==='editor');
+    showTerminal(id,this.s.term,document.getElementById('gc-project-terminals'),error=>this.report(error),
+      ()=>stealFocus&&this.projectId===id&&this.s.term&&!this.palette);
   },
   async closeTerminal(){this.s.term=false;try{await closeTerminal(this.projectId);}catch(error){this.report(error);}},
   async discoverAgents(){
@@ -994,6 +645,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
       if(event.kind==='delta')answer.markdown+=event.text;
       if(event.kind==='auth_required')answer.authRequired=true;
       if(event.kind==='commit'){
+        s.lastCommit=event.oid;
         answer.who='Git';
         answer.text='已提交 '+this.short(event.oid)+' · '+event.message;
         this.refresh(id,false);
@@ -1005,22 +657,28 @@ Alpine.data('workspace',()=>Object.defineProperties({
     finally{s.running=null;if(this.projectId===id)this.scrollChat();}
   },
   async cancel(){if(this.s.running)try{await invoke('agent_cancel',{projectId:this.projectId,requestId:this.s.running});}catch(error){this.report(error);}}
-}, Object.getOwnPropertyDescriptors(workbench(compactLayout))));
+}, {
+  ...Object.getOwnPropertyDescriptors(workbench(compactLayout)),
+  ...Object.getOwnPropertyDescriptors(timeline(compactLayout, PAGE_SIZE)),
+  ...Object.getOwnPropertyDescriptors(review()),
+  ...Object.getOwnPropertyDescriptors(portfolio())
+}));
 
 const app = document.querySelector('#app');
 app.innerHTML = template
-  .replace('<!-- editor-diff -->', diffTemplate.replaceAll('DIFF_DETAIL','detailView'))
-  .replace('<!-- side-diff -->', diffTemplate.replaceAll('DIFF_DETAIL','rightPreview'));
+  .replace('<!-- timeline -->', () => timelineTemplate.replace('<!-- timeline-diff -->', () => diffTemplate.replaceAll('DIFF_DETAIL','s.timeline.patch')))
+  .replace('<!-- review -->', () => reviewTemplate)
+  .replace('<!-- portfolio -->', () => portfolioTemplate);
 createIcons({
   root: app,
   inTemplates: true,
   attrs: {'aria-hidden':'true','focusable':'false'},
   icons: {
-    ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronLeft, ChevronRight,
-    ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, Files, FileText, FolderGit2, FolderOpen,
-    GitBranch, GitCommitHorizontal, GitCompareArrows, GitGraph, GitPullRequest, History, Layers, LayoutDashboard,
-    ListFilter, MessageSquare, Monitor, Moon, PanelLeft, PanelRight, Plus, RefreshCw, Search,
-    Square, SquareTerminal, Sun, Tag, X
+    ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight,
+    ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, FileText, FolderGit2, FolderOpen,
+    GitBranch, GitCommitHorizontal, GitCompareArrows, GitGraph, History, Layers,
+    ListFilter, MessageSquare, PanelLeft, PanelRight, Plus, RefreshCw, Search,
+    Settings2, Square, SquareTerminal, Tag, X
   }
 });
 app.setAttribute('@keydown.window.capture','shortcut($event)');
