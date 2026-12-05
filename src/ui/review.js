@@ -1,3 +1,5 @@
+import { transitionPanel } from './workspace-transitions.js';
+
 // repo_patch returns numbered source lines separately from the unified patch headers.
 // Retain those boundaries so independent hunks cannot be paired by the split view.
 function reviewHunks(patch) {
@@ -156,11 +158,20 @@ export function review() {
       if (sameFile(file, detail?.file) && file.stamp === detail.file.stamp && state.repo.head === detail.head && !detail.error) return;
       return this.loadReviewFile(file);
     },
-    chooseReviewFile(file) {
+    chooseReviewFile(file, animatePane = false) {
       const view = this.s.review;
-      view.compactPane = 'patch';
-      if (this.compactWorkbench) this.$nextTick(() => document.getElementById('review-patch-title')?.focus());
-      else if (view.desktopPane === 'list') view.desktopPane = 'both';
+      const opensPane = this.compactWorkbench ? view.compactPane !== 'patch' : view.desktopPane === 'list';
+      const reveal = () => {
+        if (this.s.review !== view || this.s.mode !== 'review') return;
+        view.compactPane = 'patch';
+        if (this.compactWorkbench) {
+          return this.$nextTick(() => document.getElementById('review-patch-title')?.focus({ preventScroll: true }));
+        }
+        if (view.desktopPane === 'list') view.desktopPane = 'both';
+        return this.$nextTick();
+      };
+      if (animatePane && opensPane) transitionPanel(this.$refs.reviewPanes, reveal);
+      else reveal();
       if (!sameFile(file, view.detail?.file) || file.stamp !== view.detail?.file.stamp ||
           this.s.repo.head !== view.detail?.head || view.detail?.error) return this.loadReviewFile(file);
     },
@@ -178,9 +189,13 @@ export function review() {
     },
     showReviewPane(pane) {
       const view = this.s.review;
-      view.compactPane = pane;
-      if (!this.compactWorkbench) view.desktopPane = view.desktopPane === 'both' ? pane : 'both';
-      this.$nextTick(() => (pane === 'list' ? document.getElementById('review-list-title') : document.getElementById('review-patch-title'))?.focus());
+      return transitionPanel(this.$refs.reviewPanes, () => {
+        if (this.s.review !== view || this.s.mode !== 'review') return;
+        view.compactPane = pane;
+        if (!this.compactWorkbench) view.desktopPane = view.desktopPane === 'both' ? pane : 'both';
+        const title = pane === 'list' ? 'review-list-title' : 'review-patch-title';
+        return this.$nextTick(() => document.getElementById(title)?.focus({ preventScroll: true }));
+      });
     },
     startReviewResize(event) {
       if (event.button !== 0) return;

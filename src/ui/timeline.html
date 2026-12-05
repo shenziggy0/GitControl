@@ -7,7 +7,7 @@
         <div class="tl-context">
           <span class="tl-branch"><i data-lucide="git-branch"></i><span x-text="timelineScopeLabel()"></span></span>
           <span aria-hidden="true">·</span><span x-text="history.length+' 次提交'"></span>
-          <span aria-hidden="true">·</span><span x-text="(s.repo?.tags?.length||0)+' 个仓库标签'"></span>
+          <span aria-hidden="true">·</span><span x-text="(s.repo?.tags?.length||0)+' 个标签'"></span>
         </div>
       </div>
       <div class="tl-tools" role="group" aria-label="时间线面板">
@@ -15,10 +15,28 @@
         <button type="button" @click="timelinePane('inspector')" :aria-pressed="s.timeline.hidden!=='inspector'" aria-label="显示或收起提交检查器" title="显示或收起提交检查器"><i data-lucide="panel-right"></i></button>
       </div>
     </div>
+    <figure class="tl-activity">
+      <figcaption class="tl-activity-summary">
+        <h2>提交活动</h2>
+        <div class="tl-activity-total"><strong x-roll="s.graphBusy?'…':timelineActivity.total"></strong><span>次提交</span></div>
+        <p class="tl-activity-period"><span>近 30 天</span><span aria-hidden="true">·</span><span x-text="timelineActivity.activeDays+' 个活跃日'"></span></p>
+      </figcaption>
+      <div class="tl-plot">
+        <div class="tl-plot-scale" aria-hidden="true"><span x-text="timelineActivity.peak"></span><span>0</span></div>
+        <ol class="tl-bars" aria-label="每日提交数">
+          <template x-for="day in timelineActivity.days" :key="day.date">
+            <li :title="day.label" :style="{'--amount':day.ratio}">
+              <span class="tl-sr" x-text="day.label"></span><i aria-hidden="true"></i>
+            </li>
+          </template>
+        </ol>
+        <div class="tl-plot-dates" aria-hidden="true"><time x-text="timelineActivity.start"></time><time x-text="timelineActivity.end"></time></div>
+      </div>
+    </figure>
     <section class="tl-versions" x-show="timelineRail.length||s.repo?.tags?.length" aria-label="版本轨迹">
-      <div class="tl-version-heading">
+      <div class="tl-version-heading" :title="timelineDates">
         <span class="tl-version-icon" aria-hidden="true"><i data-lucide="tag"></i></span>
-        <div><h2>版本轨迹</h2><span class="tl-dates" x-text="timelineDates"></span></div>
+        <h2>版本轨迹</h2>
       </div>
       <span class="tl-rail-empty" x-show="!timelineRail.length">当前范围没有版本标签</span>
       <div class="tl-rail" x-show="timelineRail.length" aria-label="版本定位" :style="{'--stations':Math.max(1,timelineRail.length)}">
@@ -48,7 +66,7 @@
   <div class="tl-panes" x-ref="timelinePanes" :style="{'--tl-left':s.timeline.fraction+'fr','--tl-right':(1-s.timeline.fraction)+'fr'}">
     <section class="tl-ledger" aria-label="提交记录">
       <div class="tl-list-head"><h2>提交记录</h2>
-        <div class="tl-segment" role="group" aria-label="筛选记录">
+        <div class="tl-segment" role="group" aria-label="筛选记录" :data-tagged="s.timeline.tagged">
           <button type="button" :aria-pressed="!s.timeline.tagged" @click="s.timeline.tagged=false;timelineFilterChanged()">全部</button>
           <button type="button" :aria-pressed="s.timeline.tagged" @click="s.timeline.tagged=true;timelineFilterChanged()">有标签</button>
         </div>
@@ -76,13 +94,13 @@
       </button>
       <div x-show="s.timeline.patch" class="tl-patch"><!-- timeline-diff --></div>
       <div class="tl-detail" x-show="!s.timeline.patch&&timelineCommit">
-        <div class="tl-caption"><span>提交详情</span> <button class="tl-copy" type="button" @click="copyTimelineOid()" :title="'复制完整提交号 · '+(timelineCommit?.sha||'')" aria-label="复制完整提交号"><code :title="timelineCommit?.sha" x-text="short(timelineCommit?.sha)"></code></button></div>
-        <h2 class="tl-subject" x-text="timelineCommit?.subject"></h2>
+        <div class="tl-caption"><h2>提交详情</h2> <button class="tl-copy" type="button" @click="copyTimelineOid()" :title="'复制完整提交号 · '+(timelineCommit?.sha||'')" aria-label="复制完整提交号"><i data-lucide="git-commit-horizontal"></i><code :title="timelineCommit?.sha" x-text="short(timelineCommit?.sha)"></code></button></div>
+        <h3 class="tl-subject" x-text="timelineCommit?.subject"></h3>
         <div class="tl-chips">
           <template x-for="ref in timelineRefs" :key="ref.kind+'/'+ref.name"><span :title="ref.kind==='local'?'本地分支':ref.kind==='remote'?'云端分支':'标签'" x-text="ref.name" :class="'tl-ref-'+ref.kind"></span></template>
         </div>
         <dl class="tl-facts">
-          <div><dt>作者</dt><dd x-text="timelineCommit?.author"></dd></div>
+          <div><dt>作者</dt><dd><i class="tl-avatar" aria-hidden="true" x-text="Array.from(timelineCommit?.author||'?')[0].toUpperCase()"></i><span x-text="timelineCommit?.author"></span></dd></div>
           <div><dt>提交日期</dt><dd><time x-text="timelineCommit?.date"></time></dd></div>
           <div><dt>父提交</dt><dd><span x-show="!timelineCommit?.parents">初始提交</span>
             <template x-for="parent in timelineCommit?.parents?.split(' ').filter(Boolean)||[]" :key="parent">

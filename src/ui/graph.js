@@ -55,7 +55,7 @@ export function mountGraph(state, Alpine, pageSize) {
   const refList=refDialog.querySelector('ul');
   const inlineRefs=2;
   let refsBySha = new Map();
-  const height = row => refsBySha.has(row.commit.sha) ? 74 : 53;
+  const height = row => refsBySha.has(row.commit.sha) ? 80 : 57;
   const nodeOffset = 20;
   const x = lane => 11+lane*12;
   let layoutKey = '';
@@ -63,6 +63,7 @@ export function mountGraph(state, Alpine, pageSize) {
   let rows = [];
   let lastFocus = '';
   let renderedPage='';
+  let lastEntrance = '';
   let refTrigger;
   refDialog.addEventListener('close',()=>{
     refTrigger?.focus({preventScroll:true});
@@ -80,11 +81,12 @@ export function mountGraph(state, Alpine, pageSize) {
     refDialog.showModal();
     refList.scrollTop=0;
   }
-  function draw(page) {
+  function draw(page, animateEntries) {
     const start=page*pageSize;
     const visible=rows.slice(start,start+pageSize);
     const body=document.createElement('div');
     body.className='graph-body';
+    body.classList.toggle('graph-enter', animateEntries);
     const svg=graphElement('svg',{'aria-hidden':'true',class:'lane-canvas'});
     let y=0, maxLane=0;
     function edge(e,top,bottom) {
@@ -108,6 +110,7 @@ export function mountGraph(state, Alpine, pageSize) {
       if (merge) nodes.push(graphElement('circle',{cx:x(lane),cy:at,r:1.6,class:'merge-core'}));
       const item=document.createElement('div');
       item.className='graph-row-item';
+      if (offset < 7) item.style.setProperty('--row-order',offset);
       // Native buttons can prevent a text selection inside the row in WebKit.
       const entry=document.createElement('div');
       entry.className='graph-row';
@@ -213,7 +216,11 @@ export function mountGraph(state, Alpine, pageSize) {
         if (!refsBySha.has(ref.oid)) refsBySha.set(ref.oid, []);
         refsBySha.get(ref.oid).push(ref);
       }
-      draw(state.s.page);
+      // A refreshed remote label can rebuild these rows while the user reads.
+      // Reserve the stagger for a newly opened range or a page change.
+      const entrance = JSON.stringify([state.projectId,scope,state.s.timeline.tagged,state.s.page]);
+      draw(state.s.page, rows.length > 0 && entrance !== lastEntrance && !state.s.timeline.query.trim());
+      if (rows.length) lastEntrance = entrance;
       if (samePage) list.scrollTop = previous;
       renderedPage = key;
     }

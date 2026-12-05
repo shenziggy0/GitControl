@@ -2,13 +2,16 @@ import Alpine from 'alpinejs';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
-  createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
+  Copy, LayoutGrid, Moon, Sun, ArrowRight, createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff,
   FileText, FolderGit2, FolderOpen, GitBranch, GitCommitHorizontal, GitCompareArrows,
   GitGraph, History, Layers, ListFilter, MessageSquare, PanelLeft, PanelRight,
   Plus, RefreshCw, Search, Settings2, Square, SquareTerminal, Tag, X
 } from 'lucide';
 import template from './workspace.html?raw';
+import libraryTemplate from './library.html?raw';
+import { library } from './library.js';
+import { registerRollingNumbers } from './workspace-transitions.js';
 import timelineTemplate from './timeline.html?raw';
 import reviewTemplate from './review.html?raw';
 import portfolioTemplate from './portfolio.html?raw';
@@ -24,6 +27,7 @@ import { showTerminal, closeTerminal, updateTerminalAppearance } from './termina
 const agentLoginTerminal = 'antigravity-login';
 import './style.css';
 import './workstation.css';
+import './library.css';
 import './timeline.css';
 import './review.css';
 
@@ -79,7 +83,7 @@ function branchPairs(s) {
 }
 
 Alpine.data('workspace',()=>Object.defineProperties({
-  projects:[], sessions:{}, projectId:null, empty:session(), menu:false,
+  desktopApp:isTauri(), darkAppearance:false, projects:[], sessions:{}, projectId:null, empty:session(), menu:false,
   palette:false, query:'', notice:'', appearance:'system', selectedSearchKey:null, loadingProjects:isTauri(),
   agentOptions:[], selectedAgent:'', scanningAgents:false, switchingAgent:false, lastAgentScan:0,
   agentLoginError:'', agentTerminalMode:false,
@@ -216,6 +220,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
   },
   applyAppearance(){
     document.documentElement.dataset.theme=this.appearance==='system' ? (systemDark.matches?'dark':'light') : this.appearance;
+    this.darkAppearance=document.documentElement.dataset.theme==='dark';
     updateTerminalAppearance();
   },
   report(error){this.notice=String(error);},
@@ -229,11 +234,16 @@ Alpine.data('workspace',()=>Object.defineProperties({
     }
     s.mode='tools';
     s.tool=name;
-    this.$nextTick(()=>{if(this.s===s && s.mode==='tools') document.getElementById('gc-tool-heading')?.focus({preventScroll:true});});
+    return this.$nextTick(()=>{
+      if (this.s!==s || s.mode!=='tools' || s.tool!==name) return;
+      const input=this.$refs.agentInput;
+      const target=name==='chat' && input?.getClientRects().length ? input : document.getElementById('gc-tool-heading');
+      target?.focus({preventScroll:true});
+    });
   },
   leaveTool(){
     const s=this.s;
-    s.mode=s.toolOrigin==='review'?'review':'history';
+    s.mode=['library','review'].includes(s.toolOrigin)?s.toolOrigin:'history';
     if (s.mode==='history' && this.active) this.restoreTimelinePosition();
     if (s.mode==='review') this.refreshReview(this.projectId);
     this.$nextTick(()=>{if(this.s===s && s.mode==='review') document.getElementById('gc-workspace')?.focus({preventScroll:true});});
@@ -246,7 +256,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     return r.name+(r.history_error?' · '+r.history_error:' · 已核对')+last;
   },
   async addProject(){
-    if (!isTauri()) {this.report('请在 GitControl 桌面应用中选择本机文件夹。');return;}
+    if (!isTauri()) {this.openGuide('open');return;}
     try {
       const p=await invoke('project_open');
       if(!p)return;
@@ -268,6 +278,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     // The new shell is fitted after its dock has taken its final dimensions.
     if (this.projectId!==id) showTerminal(null,false,document.getElementById('gc-project-terminals'));
     this.projectId=id;
+    if (this.s.mode==='library') this.s.mode='history';
     if(this.active && this.s.mode==='history')this.restoreTimelinePosition();
     if(this.active && this.s.mode==='review')this.restoreReviewScroll();
     this.$nextTick(()=>this.syncTerminal(focusTerminal));
@@ -456,7 +467,6 @@ Alpine.data('workspace',()=>Object.defineProperties({
   openSearch(trigger){
     if (document.querySelector('dialog[open]') && !this.palette) return;
     this.menu=false;
-    searchExit?.effect?.target?.remove();
     searchExit?.cancel();
     searchExit=null;
     if (!this.palette) {
@@ -470,6 +480,12 @@ Alpine.data('workspace',()=>Object.defineProperties({
       this.palette=true;
       const dialog=this.$refs.searchDialog;
       dialog.showModal();
+      const sheet=dialog.firstElementChild;
+      const anchor=searchTrigger?.getBoundingClientRect();
+      if (anchor?.width && searchTrigger!==document.body) {
+        const bounds=sheet.getBoundingClientRect();
+        sheet.style.transformOrigin=(anchor.left+anchor.width/2-bounds.left)+'px '+(anchor.top+anchor.height/2-bounds.top)+'px';
+      } else sheet.style.removeProperty('transform-origin');
     }
     this.$refs.search.focus();
   },
@@ -486,39 +502,49 @@ Alpine.data('workspace',()=>Object.defineProperties({
     if (event.isComposing || event.keyCode===229) return;
     if (!['ArrowDown','ArrowUp','Enter'].includes(event.key)) return;
     event.preventDefault();
+    if (searchExit) return;
     if (event.key==='Enter') this.choose(this.selectedSearchHit?.key);
     else this.moveSearch(event.key==='ArrowDown'?1:-1);
   },
   closeSearch(restore=true){
     if (!this.palette) return;
     const dialog=this.$refs.searchDialog;
-    const bounds=restore && !reducedMotion.matches ? dialog.firstElementChild.getBoundingClientRect() : null;
-    const trigger=searchTrigger;
-    searchTrigger=null;
-    this.palette=false;
-    dialog.close();
-    if (restore) {
-      const target=trigger?.getClientRects().length&&trigger!==document.body&&!trigger.disabled ? trigger : this.$refs.launch;
-      target.focus({preventScroll:true});
-    }
-    if (!bounds || this.palette) return;
-    const sheet=document.createElement('div');
-    sheet.className='picker glass search-exit';
-    sheet.setAttribute('aria-hidden','true');
-    sheet.inert=true;
-    Object.assign(sheet.style,{
-      top:bounds.top+'px',left:bounds.left+'px',width:bounds.width+'px',height:bounds.height+'px'
-    });
-    dialog.after(sheet);
-    const exit=sheet.animate([{opacity:1},{opacity:0,transform:'translateY(-4px)'}],{duration:120,easing:'ease-in'});
-    searchExit=exit;
-    const cleanup=()=>{
-      sheet.remove();
-      if (searchExit===exit) searchExit=null;
+    const finish=()=>{
+      const trigger=searchTrigger;
+      searchTrigger=null;
+      this.palette=false;
+      dialog.close();
+      if (restore) {
+        const target=trigger?.getClientRects().length&&trigger!==document.body&&!trigger.disabled ? trigger : this.$refs.launch;
+        target.focus({preventScroll:true});
+      }
     };
-    exit.finished.then(cleanup,cleanup);
+    // A chosen result must navigate immediately. Esc keeps the actual sheet
+    // in the top layer until it fades, including on older macOS WebViews.
+    if (!restore) {
+      searchExit?.cancel();
+      searchExit=null;
+      finish();
+      return;
+    }
+    if (searchExit) return;
+    const sheet=dialog.firstElementChild;
+    const style=getComputedStyle(sheet);
+    const reduced=reducedMotion.matches;
+    const exit=sheet.animate([
+      {opacity:style.opacity,transform:reduced?'none':style.transform},
+      {opacity:0,transform:reduced?'none':'scale(.94)'}
+    ],{duration:reduced?150:200,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'});
+    searchExit=exit;
+    exit.finished.then(()=>{
+      if (searchExit!==exit) return;
+      searchExit=null;
+      finish();
+      exit.cancel();
+    },()=>{});
   },
   choose(key){
+    if (searchExit) return;
     const hit=key&&this.matches.find(item=>item.key===key);
     if (!hit) return;
     this.closeSearch(false);
@@ -545,9 +571,9 @@ Alpine.data('workspace',()=>Object.defineProperties({
     const s=this.s;
     if (s.mode==='tools' && s.tool==='chat') return;
     s.chatCommit=s.mode==='history' && this.active ? s.timeline.detail?.commit?.sha ?? null : null;
-    this.openTool('chat');
+    const opened=this.openTool('chat');
     void this.discoverAgents();
-    this.$nextTick(()=>{if(this.s===s && s.tool==='chat') this.$refs.agentInput?.focus({preventScroll:true});});
+    return opened;
   },
   toggleChat(){
     if (this.s.mode==='tools' && this.s.tool==='chat') this.leaveTool();
@@ -658,6 +684,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
   },
   async cancel(){if(this.s.running)try{await invoke('agent_cancel',{projectId:this.projectId,requestId:this.s.running});}catch(error){this.report(error);}}
 }, {
+  ...Object.getOwnPropertyDescriptors(library),
   ...Object.getOwnPropertyDescriptors(workbench(compactLayout)),
   ...Object.getOwnPropertyDescriptors(timeline(compactLayout, PAGE_SIZE)),
   ...Object.getOwnPropertyDescriptors(review()),
@@ -666,6 +693,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
 
 const app = document.querySelector('#app');
 app.innerHTML = template
+  .replace('<!-- library -->', () => libraryTemplate)
   .replace('<!-- timeline -->', () => timelineTemplate.replace('<!-- timeline-diff -->', () => diffTemplate.replaceAll('DIFF_DETAIL','s.timeline.patch')))
   .replace('<!-- review -->', () => reviewTemplate)
   .replace('<!-- portfolio -->', () => portfolioTemplate);
@@ -674,7 +702,7 @@ createIcons({
   inTemplates: true,
   attrs: {'aria-hidden':'true','focusable':'false'},
   icons: {
-    ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight,
+    Copy, LayoutGrid, Moon, Sun, ArrowRight, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight,
     ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, FileText, FolderGit2, FolderOpen,
     GitBranch, GitCommitHorizontal, GitCompareArrows, GitGraph, History, Layers,
     ListFilter, MessageSquare, PanelLeft, PanelRight, Plus, RefreshCw, Search,
@@ -682,4 +710,5 @@ createIcons({
   }
 });
 app.setAttribute('@keydown.window.capture','shortcut($event)');
+registerRollingNumbers(Alpine);
 Alpine.start();

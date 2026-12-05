@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { transitionPanel } from './workspace-transitions.js';
 
 export function branchHistory(commits, tip) {
   if (!tip) return [];
@@ -45,6 +46,36 @@ export function tagStations(commits, tags, head) {
     stations.push({oid:commit.sha, names, label:names.join(' / ') || 'HEAD', head:commit.sha === head});
   }
   return stations.reverse();
+}
+
+function localDateKey(date) {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return date.getFullYear() + '-' + month + '-' + day;
+}
+
+// Git supplies the author's calendar date (%as). Match calendar days directly,
+// so timezone offsets and daylight saving changes cannot shift a commit's bar.
+export function commitActivity(commits, today = new Date()) {
+  const cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29, 12);
+  const counts = new Map();
+  for (let index = 0; index < 30; index++) {
+    counts.set(localDateKey(cursor), 0);
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  for (const commit of commits) {
+    if (counts.has(commit.date)) counts.set(commit.date, counts.get(commit.date) + 1);
+  }
+  const peak = Math.max(1, ...counts.values());
+  const days = Array.from(counts, ([date, count]) => ({
+    date, count, ratio:count / peak,
+    label:date.slice(5).replace('-', '/') + ' · ' + count + ' 次提交'
+  }));
+  return {
+    days, peak, total:days.reduce((sum, day) => sum + day.count, 0),
+    activeDays:days.filter(day => day.count > 0).length,
+    start:days[0].date.slice(5).replace('-', '/'), end:days.at(-1).date.slice(5).replace('-', '/')
+  };
 }
 
 export function timelineSession() {
@@ -101,8 +132,21 @@ export function timeline(compactLayout, pageSize = 60) {
   // A repository refresh replaces its commit array. Keep range traversal and tag indexing
   // off the rendering hot path when only focus, paging or a diff result has changed.
   const cache = new WeakMap();
+  const activityCache = new WeakMap();
   let drag = null;
   let focusRequest = 0;
+
+  function changePanels(view, update) {
+    const session = view.s;
+    const navigation = session.timeline.navigation;
+    const region = compactLayout.matches ? view.$refs.timelineRoot : view.$refs.timelinePanes;
+    return transitionPanel(region, () => {
+      // The old view can disappear while the browser captures its first frame.
+      if (view.s !== session || session.mode !== 'history' || session.timeline.navigation !== navigation) return;
+      update();
+      return view.$nextTick();
+    });
+  }
 
   function derived(state) {
     const s = state.s, tl = s.timeline;
@@ -141,12 +185,24 @@ export function timeline(compactLayout, pageSize = 60) {
       return ref?.available === false ? null : ref?.oid;
     },
     get history() { return derived(this).range; },
+    get timelineActivity() {
+      const range = this.history;
+      const today = new Date();
+      const key = localDateKey(today);
+      let cached = activityCache.get(range);
+      if (!cached || cached.key !== key) {
+        cached = {key, activity:commitActivity(range, today)};
+        activityCache.set(range, cached);
+      }
+      return cached.activity;
+    },
     get timelineVisible() { return derived(this).visible; },
     get timelineStations() { return derived(this).stations; },
     get timelineRail() {
       const stations = this.timelineStations;
-      if (stations.length <= 8) return stations;
-      const slots = Array.from({length:8}, (_, i) => Math.round(i*(stations.length-1)/7));
+      const limit = this.compactWorkbench ? 5 : 8;
+      if (stations.length <= limit) return stations;
+      const slots = Array.from({length:limit}, (_, i) => Math.round(i*(stations.length-1)/(limit-1)));
       const selected = stations.findIndex(station => station.oid === this.s.focusSha);
       if (selected >= 0 && !slots.includes(selected)) {
         let closest = 1;
@@ -318,8 +374,12 @@ export function timeline(compactLayout, pageSize = 60) {
     timelinePick(commit) {
       const tl = this.s.timeline;
       tl.parents = []; tl.message = ''; beginTimelineNavigation(tl);
-      if (tl.hidden === 'inspector') tl.hidden = '';
-      this.timelineSelect(commit, true);
+      const pick = () => {
+        if (tl.hidden === 'inspector') tl.hidden = '';
+        this.timelineSelect(commit, true);
+      };
+      if (tl.hidden === 'inspector' || (compactLayout.matches && !tl.compactDetail)) return changePanels(this, pick);
+      pick();
     },
     timelineSelect(commit, reveal) {
       const s = this.s, tl = s.timeline;
@@ -377,8 +437,10 @@ export function timeline(compactLayout, pageSize = 60) {
         else this.refreshTimeline(this.projectId);
         return;
       }
-      tl.compactDetail = false;
-      this.applyTimelinePosition(null, s.focusSha);
+      return changePanels(this, () => {
+        tl.compactDetail = false;
+        this.applyTimelinePosition(null, s.focusSha);
+      });
     },
     async timelineFile(file) {
       const s = this.s, tl = s.timeline, commit = tl.detail?.commit;
@@ -394,7 +456,7 @@ export function timeline(compactLayout, pageSize = 60) {
     },
     timelinePane(name) {
       const tl = this.s.timeline;
-      tl.hidden = tl.hidden === name ? '' : name;
+      return changePanels(this, () => { tl.hidden = tl.hidden === name ? '' : name; });
     },
     resizeTimeline(event) {
       if (event.button !== 0) return;

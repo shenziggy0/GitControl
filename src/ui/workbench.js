@@ -26,8 +26,9 @@ export function workbench(compactLayout) {
   return {
     searchScope: 'project', crossHits: [], crossBusy: false, crossFailures: 0,
     compactWorkbench: compactLayout.matches,
+    get selectedFileCount() { return new Set(this.s.selected.map(file => file.path)).size; },
     get selectedText() {
-      const count = new Set(this.s.selected.map(file => file.path)).size;
+      const count = this.selectedFileCount;
       return count + ' 个文件' + (count !== this.s.selected.length ? ' · ' + this.s.selected.length + ' 组改动' : '');
     },
     get syncStatus() {

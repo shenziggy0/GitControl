@@ -1,68 +1,71 @@
 <section class="portfolio-page" aria-labelledby="portfolio-title">
   <header class="portfolio-head">
-    <div class="portfolio-crumb"><i data-lucide="folder-open"></i><span>本地目录</span><i data-lucide="chevron-right"></i><strong :title="project?.path" x-text="project?.name"></strong></div>
     <div class="portfolio-heading">
-      <h1 id="portfolio-title">多仓巡检</h1>
+      <div><h1 id="portfolio-title">多仓巡检</h1>
+        <p class="portfolio-directory"><i data-lucide="folder-open"></i><span :title="project?.path" x-text="project?.path"></span></p>
+      </div>
       <button class="portfolio-command" @click="scanChildren(projectId)" :disabled="s.discovery?.busy" :aria-busy="!!s.discovery?.busy"><i data-lucide="refresh-cw"></i><span x-text="s.discovery?.busy ? '扫描中…' : '重新扫描'"></span></button>
     </div>
     <dl class="portfolio-metrics" aria-label="父目录汇总">
       <template x-for="item in portfolioMetrics" :key="item.label">
-        <div><dt x-text="item.label"></dt><dd :class="{'is-word':item.value.length > 1 && !/[0-9]/.test(item.value)}" x-text="item.value"></dd></div>
+        <div><dt x-text="item.label"></dt><dd :class="{'is-word':item.value.length > 1 && !/[0-9]/.test(item.value)}"><span x-roll="item.value"></span></dd></div>
       </template>
     </dl>
   </header>
   <div class="portfolio-content">
-    <div class="portfolio-controls">
-      <h2>仓库列表</h2>
-      <div class="portfolio-filters" role="group" aria-label="筛选仓库">
-        <button @click="s.portfolioFilter='all'" :aria-pressed="s.portfolioFilter==='all'">全部</button>
-        <button @click="s.portfolioFilter='changes'" :aria-pressed="s.portfolioFilter==='changes'">有改动</button>
-        <button @click="s.portfolioFilter='ahead'" :aria-pressed="s.portfolioFilter==='ahead'">待推送</button>
+    <section class="portfolio-panel" aria-labelledby="repo-table-title">
+      <div class="portfolio-controls">
+        <h2 id="repo-table-title">仓库列表</h2>
+        <div class="portfolio-filters" :data-filter="s.portfolioFilter" role="group" aria-label="筛选仓库">
+          <button @click="s.portfolioFilter='all'" :aria-pressed="s.portfolioFilter==='all'">全部</button>
+          <button @click="s.portfolioFilter='changes'" :aria-pressed="s.portfolioFilter==='changes'">有改动</button>
+          <button @click="s.portfolioFilter='ahead'" :aria-pressed="s.portfolioFilter==='ahead'">待推送</button>
+        </div>
       </div>
-    </div>
-    <p class="portfolio-message" role="alert" x-show="s.childOpenError" x-text="s.childOpenError"></p>
-    <p class="portfolio-message" role="alert" x-show="s.discovery?.error" x-text="s.discovery?.error"></p>
-    <div class="portfolio-empty" x-show="!s.discovery?.result&&!s.discovery?.error"><i data-lucide="search"></i><p role="status">正在扫描两层子目录…</p></div>
-    <div class="portfolio-empty" x-show="s.discovery?.result&&!s.discovery.result.repositories.length">
-      <i data-lucide="folder-open"></i><h3>尚未发现 Git 仓库</h3>
-      <p>可选择一个仓库，或选择包含仓库的父目录。</p><button class="portfolio-command" @click="addProject()">选择其他目录</button>
-    </div>
-    <div class="portfolio-empty" x-show="s.discovery?.result?.repositories.length&&!portfolioVisibleRows.length">
-      <i data-lucide="list-filter"></i><p role="status" x-text="portfolioEmptyFilterText"></p>
-      <button class="portfolio-command" @click="s.portfolioFilter='all'">显示全部仓库</button>
-    </div>
-    <table class="portfolio-table" x-show="portfolioVisibleRows.length">
-      <caption class="portfolio-sr">点击仓库名查看历史，点击改动数或待推送状态查看对应详情。</caption>
-      <thead><tr><th scope="col">仓库 / 分支</th><th scope="col">工作区改动</th><th scope="col">待推送</th><th scope="col">摘要来源</th></tr></thead>
-      <tbody>
-        <template x-for="row in portfolioVisibleRows" :key="row.relativePath">
-          <tr>
-            <td class="portfolio-identity">
-              <button class="portfolio-repo" @click="openChild(projectId,row.relativePath,()=>openTimeline())" :disabled="openingChild"
-                :aria-label="'打开 '+row.relativePath+' 的提交时间线'" :title="row.relativePath+' · '+row.fullStatus">
-                <span class="portfolio-folder-glyph"><i data-lucide="folder-git-2"></i></span><span class="portfolio-repo-label"><strong x-text="row.name"></strong>
-                  <small x-show="row.relativePath!==row.name" x-text="row.relativePath"></small>
-                  <small class="portfolio-branch" x-show="row.loaded"><i data-lucide="git-branch"></i><span x-text="row.summary?.branch||'分离 HEAD'"></span></small>
-                </span>
-              </button>
-            </td>
-            <td class="portfolio-number"><span class="portfolio-mobile-label">改动</span>
-              <button class="portfolio-count" x-show="row.loaded" :class="{'has-changes':row.summary?.files>0}" @click="openChildChanges(row.relativePath)" :disabled="openingChild" :aria-label="'查看 '+row.relativePath+' 的 '+row.summary?.files+' 个改动文件'" x-text="row.summary?.files"></button>
-              <span class="portfolio-pending" x-show="!row.loaded" x-text="row.summary?.error?'读取失败':'读取中…'"></span>
-            </td>
-            <td class="portfolio-number"><span class="portfolio-mobile-label">待推送</span>
-              <button class="portfolio-count" x-show="row.loaded" :class="{'has-ahead':row.pushCount>0}" @click="openChildSync(row.relativePath)" :disabled="openingChild" :aria-label="'查看 '+row.relativePath+' 的推送预览'" x-text="row.pushCount??'待核对'"></button>
-              <span class="portfolio-pending" x-show="!row.loaded">待核对</span>
-            </td>
-            <td class="portfolio-origin"><span class="portfolio-evidence" :data-source="row.summary?.source" :class="{'portfolio-warning':row.summary?.error}" x-text="row.evidence"></span><time x-show="row.verifiedAt" x-text="row.verifiedAt"></time>
-              <button class="portfolio-retry" x-show="row.summary?.error" @click="scanChildren(projectId)" :disabled="s.discovery?.busy">重新扫描</button>
-            </td>
-          </tr>
-        </template>
-      </tbody>
-    </table>
+      <p class="portfolio-message" role="alert" x-show="s.childOpenError" x-text="s.childOpenError"></p>
+      <p class="portfolio-message" role="alert" x-show="s.discovery?.error" x-text="s.discovery?.error"></p>
+      <div class="portfolio-empty" x-show="!s.discovery?.result&&!s.discovery?.error"><i data-lucide="search"></i><p role="status">正在扫描两层子目录…</p></div>
+      <div class="portfolio-empty" x-show="s.discovery?.result&&!s.discovery.result.repositories.length">
+        <i data-lucide="folder-open"></i><h3>尚未发现 Git 仓库</h3>
+        <p>可选择一个仓库，或选择包含仓库的父目录。</p><button class="portfolio-command" @click="addProject()">选择其他目录</button>
+      </div>
+      <div class="portfolio-empty" x-show="s.discovery?.result?.repositories.length&&!portfolioVisibleRows.length">
+        <i data-lucide="list-filter"></i><p role="status" x-text="portfolioEmptyFilterText"></p>
+        <button class="portfolio-command" @click="s.portfolioFilter='all'">显示全部仓库</button>
+      </div>
+      <table class="portfolio-table" x-show="portfolioVisibleRows.length">
+        <caption class="portfolio-sr">点击仓库名查看历史，点击改动数或待推送状态查看对应详情。</caption>
+        <thead><tr><th scope="col">仓库 / 分支</th><th scope="col">工作区改动</th><th scope="col">待推送</th><th scope="col">摘要来源</th></tr></thead>
+        <tbody>
+          <template x-for="(row, index) in portfolioVisibleRows" :key="row.relativePath">
+            <tr :style="{'--row-index':Math.min(index,6)}">
+              <th class="portfolio-identity" scope="row">
+                <button class="portfolio-repo" @click="openChild(projectId,row.relativePath,()=>openTimeline())" :disabled="openingChild"
+                  :aria-label="'打开 '+row.relativePath+' 的提交时间线'" :title="row.relativePath+' · '+row.fullStatus">
+                  <span class="portfolio-folder-glyph"><i data-lucide="folder-git-2"></i></span><span class="portfolio-repo-label"><strong x-text="row.name"></strong>
+                    <small x-show="row.relativePath!==row.name" x-text="row.relativePath"></small>
+                    <small class="portfolio-branch" x-show="row.loaded"><i data-lucide="git-branch"></i><span x-text="row.summary?.branch||'分离 HEAD'"></span></small>
+                  </span>
+                </button>
+              </th>
+              <td class="portfolio-number"><span aria-hidden="true" class="portfolio-mobile-label">改动</span>
+                <button class="portfolio-count" x-show="row.loaded" :class="{'has-changes':row.summary?.files>0}" @click="openChildChanges(row.relativePath)" :disabled="openingChild" :aria-label="'查看 '+row.relativePath+' 的 '+row.summary?.files+' 个改动文件'"><span x-roll="row.summary?.files"></span></button>
+                <span class="portfolio-pending" x-show="!row.loaded" x-text="row.summary?.error?'读取失败':'读取中…'"></span>
+              </td>
+              <td class="portfolio-number"><span aria-hidden="true" class="portfolio-mobile-label">待推送</span>
+                <button class="portfolio-count" x-show="row.loaded" :class="{'has-ahead':row.pushCount>0}" @click="openChildSync(row.relativePath)" :disabled="openingChild" :aria-label="'查看 '+row.relativePath+' 的推送预览'"><span x-roll="row.pushCount??'待核对'"></span></button>
+                <span class="portfolio-pending" x-show="!row.loaded">待核对</span>
+              </td>
+              <td class="portfolio-origin"><span class="portfolio-evidence" :data-source="row.summary?.source" :class="{'portfolio-warning':row.summary?.error}" x-text="row.evidence"></span><time x-show="row.verifiedAt" x-text="row.verifiedAt"></time>
+                <button class="portfolio-retry" x-show="row.summary?.error" @click="scanChildren(projectId)" :disabled="s.discovery?.busy">重新扫描</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </section>
     <div class="portfolio-footer">
-      <span>扫描范围为当前目录下两层子目录。</span>
+      <span>扫描范围 · 当前目录下两层子目录</span>
       <span x-show="s.discovery?.result?.unreadableCount" class="portfolio-warning" role="status" x-text="(s.discovery?.result?.unreadableCount||0)+' 个目录未能检查。'"></span>
       <button @click="openProjectTerminal()"><i data-lucide="square-terminal"></i>目录终端</button>
     </div>

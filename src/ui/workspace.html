@@ -1,28 +1,38 @@
-<aside class="gc-library" aria-label="资料库">
-  <div class="gc-library-title" data-tauri-drag-region><span class="brand-mark" aria-hidden="true"></span><strong>GitControl</strong></div>
-  <div class="gc-library-label" x-show="project">工作台</div>
-  <nav class="gc-switch" x-show="active" aria-label="仓库视图">
-    <button @click="openTimeline()" title="提交时间线" aria-label="提交时间线" :aria-pressed="s.mode==='history'"><i data-lucide="git-graph"></i><span>提交时间线</span></button>
-    <button @click="openReview()" title="工作区改动" aria-label="工作区改动" :aria-pressed="s.mode==='review'"><i data-lucide="file-diff"></i><span>工作区改动</span><b x-text="fileCount" x-show="fileCount"></b></button>
-    <button class="gc-tab-search" @click="openSearch($el)" title="快速打开" aria-label="搜索"><i data-lucide="search"></i><span>搜索</span></button>
-  </nav>
-  <button class="gc-folder-home" x-show="s.repo?.kind==='folder'" @click="s.mode='history'" :aria-pressed="s.mode!=='tools'"><i data-lucide="layers"></i>多仓巡检</button>
-  <section class="gc-library-repos"><h2>项目</h2>
-    <div class="gc-sources">
-      <template x-for="item in projects" :key="item.id"><button @click="selectProject(item.id,false)" :title="item.path" :aria-current="item.id===projectId?'page':false">
-        <span class="gc-source-symbol"><i data-lucide="folder-open"></i></span><span x-text="item.name"></span><i class="gc-indicator" aria-hidden="true" x-show="item.id===projectId"></i>
-      </button></template>
+<aside class="gc-library" aria-label="工作空间导航">
+  <div class="gc-library-title" data-tauri-drag-region><span class="gc-brand" aria-hidden="true"><i data-lucide="git-branch"></i></span><strong data-tauri-drag-region>GitControl</strong></div>
+  <div class="gc-side-scroll">
+    <h2 class="gc-library-label">工作空间</h2>
+    <nav class="gc-switch" aria-label="工作空间">
+      <button @click="navigateTo('library')" :aria-current="atLibrary?'page':false" title="仓库总览"><i data-lucide="layout-grid"></i><span>仓库总览</span></button>
+      <button @click="navigateTo('history')" :aria-current="active && s.mode==='history'?'page':false" title="提交时间线"><i data-lucide="git-graph"></i><span>提交时间线</span></button>
+      <button @click="navigateTo('review')" :aria-current="active && s.mode==='review'?'page':false" title="工作区改动"><i data-lucide="file-diff"></i><span>工作区改动</span><b x-show="active && fileCount" x-text="fileCount"></b></button>
+      <button x-show="s.repo?.kind==='folder'" @click="s.mode='history'" :aria-current="s.repo?.kind==='folder' && s.mode==='history'?'page':false" title="多仓巡检"><i data-lucide="layers"></i><span>多仓巡检</span></button>
+    </nav>
+    <div class="gc-side-tools">
+      <h2 class="gc-library-label">仓库工具</h2>
+      <nav class="gc-switch" aria-label="仓库工具">
+        <button @click="navigateTo('branches')" :aria-current="s.mode==='tools' && s.tool==='branches'?'page':false"><i data-lucide="git-branch"></i><span>分支与远端</span></button>
+        <button @click="navigateTo('snapshots')" :aria-current="s.mode==='tools' && s.tool==='snapshots'?'page':false"><i data-lucide="history"></i><span>工作树快照</span></button>
+        <button @click="navigateTo('chat')" :aria-current="s.mode==='tools' && s.tool==='chat'?'page':false"><i data-lucide="message-square"></i><span>Agent 问答</span></button>
+        <button @click="navigateTo('terminal')" :aria-pressed="s.term"><i data-lucide="square-terminal"></i><span>项目终端</span></button>
+      </nav>
     </div>
-  </section>
-  <div class="gc-library-bottom"><button @click="addProject()"><i data-lucide="plus"></i>添加仓库或文件夹</button></div>
+    <section class="gc-library-repos" x-show="projects.length">
+      <div class="gc-side-section"><h2 class="gc-library-label">我的项目</h2><button @click="$refs.repoPicker.showModal()" title="管理项目" aria-label="管理项目"><i data-lucide="settings-2"></i></button></div>
+      <div class="gc-sources"><template x-for="item in projects" :key="item.id">
+        <button @click="selectProject(item.id,false)" :title="item.path" :aria-current="item.id===projectId?'page':false"><i data-lucide="folder-git-2"></i><span x-text="item.name"></span></button>
+      </template></div>
+    </section>
+  </div>
+  <div class="gc-library-bottom"><button @click="addProject()"><i data-lucide="plus"></i>添加仓库</button></div>
 </aside>
 <header class="gc-toolbar" data-tauri-drag-region>
   <div class="gc-location" data-tauri-drag-region>
-    <i class="gc-location-symbol" data-lucide="folder-git-2"></i>
+    <span class="gc-breadcrumb-root">工作空间</span><span class="gc-breadcrumb-slash" aria-hidden="true">/</span>
     <button class="gc-repo-button" x-ref="repoSwitch" @click="$refs.repoPicker.showModal()" title="切换或添加仓库" aria-label="切换或添加仓库">
-      <span x-text="project?.name || 'GitControl'"></span><i data-lucide="chevron-down"></i>
+      <span x-text="project?.name || '仓库总览'"></span><i data-lucide="chevron-down"></i>
     </button>
-    <label class="gc-branch-picker" x-show="active" title="选择浏览的分支">
+    <label class="gc-branch-picker" x-show="active && !atLibrary" title="选择浏览的分支">
       <i data-lucide="git-branch"></i><span x-text="scopeLabel"></span><i data-lucide="chevron-down"></i>
       <select aria-label="选择浏览的分支" :value="s.scope" @change="timelineBranch($event.target.value)">
         <option value="all">所有分支</option><option value="head">HEAD</option>
@@ -33,9 +43,8 @@
   </div>
   <div class="gc-actions">
     <button class="gc-push" x-show="active" @click="openSync(true)" :title="syncStatus || '核对实际推送目标'" aria-label="查看待推送提交"><i data-lucide="arrow-up-from-line"></i><span>待推送</span><b x-text="syncStatus?'—':current?.counts?.[0]??'—'"></b></button>
-    <button x-ref="launch" @click="openSearch($el)" title="快速打开（⌘P）" aria-label="快速打开"><i data-lucide="search"></i></button>
-    <button class="gc-optional" title="Agent 问答" aria-label="Agent 问答" :disabled="!project" :aria-pressed="s.mode==='tools'&&s.tool==='chat'" @click="toggleChat()"><i data-lucide="message-square"></i></button>
-    <button class="gc-optional" title="终端" aria-label="终端" :disabled="!project" :aria-pressed="s.term" @click="toggleTerminal()"><i data-lucide="square-terminal"></i></button>
+    <button class="gc-launch" x-ref="launch" @click="openSearch($el)" title="快速打开（⌘P）" aria-label="快速打开"><i data-lucide="search"></i><span>快速搜索</span><kbd>⌘ P</kbd></button>
+    <button class="gc-appearance" @click="setAppearance(darkAppearance?'light':'dark')" :title="darkAppearance?'切到浅色外观':'切到深色外观'" :aria-label="darkAppearance?'切到浅色外观':'切到深色外观'"><span x-show="!darkAppearance"><i data-lucide="sun"></i></span><span x-show="darkAppearance"><i data-lucide="moon"></i></span></button>
     <div class="gc-menu-host" @click.outside="menu=false" @keydown.escape="menu=false;$refs.more.focus()">
       <button x-ref="more" aria-label="仓库菜单" title="仓库菜单" :aria-expanded="menu" @click="menu=!menu"><i data-lucide="settings-2"></i></button>
       <div class="gc-menu" x-show="menu" x-cloak>
@@ -54,16 +63,16 @@
 <main id="gc-workspace" class="gc-workspace" x-ref="editor" tabindex="-1">
   <div class="gc-workview" :hidden="!active || s.mode!=='history'"><!-- timeline --></div>
   <div class="gc-workview" :hidden="!active || s.mode!=='review'"><!-- review --></div>
-  <div class="gc-workview" :hidden="s.repo?.kind!=='folder' || s.mode==='tools'"><!-- portfolio --></div>
-  <div class="gc-welcome" :hidden="!!s.repo || s.mode==='tools'">
-    <div class="gc-welcome-inner"><span class="brand-mark"></span><h1 x-text="project?.name || '打开本地项目'"></h1>
-    <p role="status" x-text="s.error || (project||loadingProjects?'正在读取工作空间…':'选择 Git 仓库查看提交时间线，或打开父目录集中管理多个仓库。')"></p>
+  <div class="gc-workview" :hidden="s.repo?.kind!=='folder' || s.mode!=='history'"><!-- portfolio --></div>
+  <!-- library -->
+  <div class="gc-loading" :hidden="atLibrary || !!s.repo || s.mode==='tools'">
+    <i data-lucide="folder-open"></i><h1 x-text="project?.name || '打开工作空间'"></h1>
+    <p role="status" x-text="s.error || '正在读取工作空间…'"></p>
     <button class="primary" x-show="s.error" @click="refresh(projectId,true)">重新读取</button>
-    <button class="primary" x-show="!project && !loadingProjects" @click="addProject()"><i data-lucide="folder-open"></i>选择文件夹</button></div>
   </div>
   <div class="gc-tools-page" :hidden="s.mode!=='tools'">
     <div class="gc-toolhead"><button class="prompt" @click="leaveTool()"><i data-lucide="arrow-left"></i>返回</button><h1 id="gc-tool-heading" tabindex="-1" x-text="toolTitle"></h1></div>
-    <div class="gc-toolbody" x-show="s.tool!=='chat'">
+    <div class="gc-toolbody" :hidden="s.tool==='chat'">
         <section class="compare workbench-panel" x-show="s.tool==='sync' && s.sync" x-ref="syncPanel" aria-label="同步详情">
           <div class="caption"><h2 x-text="s.sync?.pushing?'待推送提交':'待拉取提交'"></h2><button class="prompt" :disabled="!!(s.sync?.busy)" @click="leaveTool()">关闭</button></div>
           <p class="authorline" role="status" x-show="s.sync?.pending||s.sync?.success" x-text="s.sync?.success||'正在核对实际远端…'"></p>
@@ -129,7 +138,7 @@
           <template x-for="r in stale" :key="r.name"><div><span x-text="r.name"></span><code x-text="short(r.oid)"></code></div></template></details>
         </section>
     </div>
-    <section class="chatpane" aria-label="Agent 问答" x-show="s.tool==='chat'"><div class="chathead">
+    <section class="chatpane" aria-label="Agent 问答" :hidden="s.tool!=='chat'"><div class="chathead">
       <h2><i data-lucide="folder-git-2"></i><span x-text="project?.name"></span></h2>
       <div>
         <select class="agent-choice" x-ref="agentChoice" aria-label="选择 Agent" :disabled="scanningAgents||switchingAgent||!agentOptions.length" @change="chooseAgent($event)">
@@ -151,7 +160,7 @@
       <p class="compose-context" x-show="s.selected.length" x-text="'已选择 '+s.selected.length+' 项工作区改动'"></p>
       <div class="compose-context inline-actions" x-show="s.chatCommit"><span x-text="'引用提交 · '+short(s.chatCommit)"></span><button @click="s.chatCommit=null" title="移除提交引用" aria-label="移除提交引用"><i data-lucide="x"></i></button></div>
       <button type="button" class="prompt" x-show="selectedAgentOption?.questions===false&&!s.running" @click="openAgentTerminal()">在终端打开 <span x-text="selectedAgentOption?.label"></span></button>
-      <form class="composer" x-show="selectedAgentOption?.questions!==false||s.running" @submit.prevent="ask(s.draft)"><input x-ref="agentInput" x-model="s.draft" aria-label="输入问题" :placeholder="s.chatCommit?'询问这条提交…':'询问当前项目…'" :disabled="!project"><button x-show="!s.running" :disabled="!project||switchingAgent||!s.draft.trim()" title="发送" aria-label="发送"><i data-lucide="arrow-up"></i></button><button type="button" x-show="s.running" @click="cancel()" title="停止回答" aria-label="停止回答"><i data-lucide="square"></i></button></form>
+      <form class="composer" :hidden="selectedAgentOption?.questions===false&&!s.running" @submit.prevent="ask(s.draft)"><input x-ref="agentInput" x-model="s.draft" aria-label="输入问题" :placeholder="s.chatCommit?'询问这条提交…':'询问当前项目…'" :disabled="!project"><button x-show="!s.running" :disabled="!project||switchingAgent||!s.draft.trim()" title="发送" aria-label="发送"><i data-lucide="arrow-up"></i></button><button type="button" x-show="s.running" @click="cancel()" title="停止回答" aria-label="停止回答"><i data-lucide="square"></i></button></form>
     </section>
   </div>
     <section class="dock" :hidden="!project || !s.term" :class="{'opened':s.term}">
@@ -160,12 +169,14 @@
     </section>
 </main>
 <footer class="statusbar gc-status">
-  <span class="status-path" :title="project?.path" x-text="project?.path.split('/').filter(Boolean).slice(-2).join(' / ') || 'GitControl'"></span><span class="grow"></span>
+  <i data-lucide="folder-git-2"></i><span class="status-path" :title="project?.path" x-text="project?.path.split('/').filter(Boolean).slice(-2).join(' / ') || (desktopApp?'本地工作空间':'浏览器预览')"></span><span class="grow"></span>
   <button x-show="active" @click="openTool('branches')" :title="remoteChecks.map(remoteText).join(' · ') || '未配置远端'"><i data-lucide="cloud"></i><span x-text="cloudStatus"></span></button>
+  <span x-show="!project">尚未打开仓库</span>
   <span x-show="active"><i class="status-dot" :class="{'modified':fileCount}"></i><span x-text="fileCount ? fileCount+' 个改动文件' : '工作区干净'"></span></span>
 </footer>
 <dialog class="scrim" x-ref="repoPicker" aria-labelledby="repo-picker-title" @click.self="$el.close()">
   <section class="gc-repos settings-sheet"><div class="caption"><h2 id="repo-picker-title">仓库与文件夹</h2><button class="icon-button" @click="$refs.repoPicker.close()" aria-label="关闭仓库列表"><i data-lucide="x"></i></button></div>
+    <p class="gc-empty-repos" x-show="!projects.length">还没有添加仓库。</p>
     <div class="gc-repo-list"><template x-for="group in projectGroups" :key="group.project.id">
       <div><div class="project-row"><button class="tree project" :aria-current="group.project.id===projectId?'page':false" @click="$refs.repoPicker.close();selectProject(group.project.id)" :title="group.project.path"><i data-lucide="folder-git-2"></i><span x-text="group.project.name"></span></button><button class="remove-project" :aria-label="'从列表移除 '+group.project.name" title="从列表移除" @click="removeProject(group.project.id)"><i data-lucide="x"></i></button></div>
       <template x-for="child in group.children" :key="child.path"><div class="project-row gc-child"><button class="tree project" :aria-current="child.project?.id===projectId?'page':false" @click="$refs.repoPicker.close();openChild(group.project.id,child.candidate.relativePath)" :title="child.path"><i data-lucide="folder-git-2"></i><span x-text="child.candidate.relativePath"></span></button><button class="remove-project" x-show="child.project" :aria-label="'从列表移除 '+child.candidate.relativePath" @click="removeProject(child.project.id)"><i data-lucide="x"></i></button></div></template></div>
@@ -205,5 +216,16 @@
     <p id="agent-login-help" x-show="!agentTerminalMode">在浏览器的 Google 页面复制授权码。回到这里，点击下方区域，按 ⌘V 粘贴，再按回车。</p>
     <div class="terminal-stack" x-ref="agentLoginTerminal"></div>
     <p class="field-error" role="alert" x-show="agentLoginError" x-text="agentLoginError"></p>
+  </section>
+</dialog>
+
+<dialog class="scrim" x-ref="guideDialog" aria-labelledby="gc-guide-title" @click.self="$el.close()">
+  <section class="settings-sheet gc-guide-sheet">
+    <div class="caption"><h2 id="gc-guide-title" x-text="currentGuide.title"></h2><button class="icon-button" type="button" @click="$refs.guideDialog.close()" aria-label="关闭指南"><i data-lucide="x"></i></button></div>
+    <ol><template x-for="step in currentGuide.steps" :key="step"><li x-text="step"></li></template></ol>
+    <div class="gc-guide-footer">
+      <a x-show="!desktopApp && guideKey==='open'" href="https://github.com/shenziggy0/GitControl/releases/latest" target="_blank" rel="noreferrer">下载 macOS 桌面版<i data-lucide="arrow-up-right"></i></a>
+      <button class="primary" @click="$refs.guideDialog.close()">知道了</button>
+    </div>
   </section>
 </dialog>

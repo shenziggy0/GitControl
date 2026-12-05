@@ -1,114 +1,119 @@
 <section class="review-workspace" aria-label="变更审阅台" :data-wide="s.review.desktopPane" :data-compact="s.review.compactPane"
   x-init="$watch('[projectId, s.mode, s.review.compactPane, s.review.desktopPane, compactWorkbench]', () => restoreReviewScroll())"
   :style="{'--review-width':s.review.width+'px'}">
-  <aside class="review-sidebar" aria-label="改动文件与本次提交">
-    <header class="review-section-head">
-      <div class="review-lead"><h2 id="review-list-title" tabindex="-1">变更文件</h2>
-        <button type="button" class="review-pane-control" @click="showReviewPane('patch')" :disabled="!s.review.detail"
-          :title="compactWorkbench?'查看文件差异':s.review.desktopPane==='list'?'展开文件差异':'收起文件列表'"
-          :aria-label="compactWorkbench?'查看文件差异':s.review.desktopPane==='list'?'展开文件差异':'收起文件列表'"><i data-lucide="panel-left"></i></button>
+  <header class="review-page-head">
+    <h1>工作区改动</h1>
+    <p class="review-context"><i data-lucide="git-branch"></i><code x-text="s.repo?.branch || (s.repo?.head?'分离 HEAD · '+short(s.repo.head):'尚无提交')"></code><span aria-hidden="true">/</span><span><span x-roll="fileCount"></span> 个改动文件</span></p>
+  </header>
+  <div class="review-panes" x-ref="reviewPanes">
+    <aside class="review-sidebar" aria-label="改动文件与本次提交">
+      <header class="review-section-head">
+        <div class="review-lead"><h2 id="review-list-title" tabindex="-1">文件列表</h2>
+          <button type="button" class="review-pane-control" @click="showReviewPane('patch')" :disabled="!s.review.detail"
+            :title="compactWorkbench?'查看文件差异':s.review.desktopPane==='list'?'展开文件差异':'收起文件列表'"
+            :aria-label="compactWorkbench?'查看文件差异':s.review.desktopPane==='list'?'展开文件差异':'收起文件列表'"><i data-lucide="panel-left"></i></button>
+        </div>
+      </header>
+      <label class="review-search"><i data-lucide="search"></i><input x-model="s.review.query" type="search" aria-label="筛选变更文件" placeholder="筛选文件…"></label>
+      <div class="review-list" id="review-file-list" @scroll="rememberReviewScroll('list',$el)">
+        <div class="review-list-empty" x-show="!fileCount"><i data-lucide="circle-check"></i><span>工作区干净</span></div>
+        <div class="review-note" x-show="fileCount && !reviewGroups.length">没有匹配的文件。<button type="button" class="review-link" @click="s.review.query=''">清除筛选</button></div>
+        <template x-for="group in reviewGroups" :key="group.id">
+          <section class="review-group">
+            <h3><span x-text="group.label"></span><small><span x-roll="group.files.length"></span></small></h3>
+            <div class="review-group-rows"><template x-for="(file, index) in group.files" :key="file.path">
+              <div class="review-file" :style="{'--row-index':Math.min(index,6)}" :class="{'review-current':reviewIsCurrent(file)}">
+                <label class="review-check"><input type="checkbox" :checked="isSelected(file)" @change="toggleFile(file)"
+                  :disabled="s.commitBusy || s.commitUncertain || file.group==='conflict'" :aria-label="'选择 '+group.label+' '+file.path"></label>
+                <button type="button" class="review-filename" :aria-pressed="reviewIsCurrent(file)" @click="chooseReviewFile(file,true)"
+                  :title="file.old ? file.old+' → '+file.path : file.path" :aria-label="'查看'+group.label+'差异 · '+file.path">
+                  <i data-lucide="file-text"></i><span><b x-text="file.path.split('/').at(-1)"></b>
+                    <small x-show="file.old || file.path.includes('/')" x-text="file.old ? file.old+' → '+file.path : file.path.slice(0,file.path.lastIndexOf('/'))"></small>
+                  </span><em :data-code="file.code" x-text="file.code"></em><i class="review-chevron" data-lucide="chevron-right"></i>
+                </button>
+              </div>
+            </template></div>
+          </section>
+        </template>
       </div>
-      <p class="review-context"><i data-lucide="git-branch"></i><code x-text="s.repo?.branch || (s.repo?.head?'分离 HEAD · '+short(s.repo.head):'尚无提交')"></code><span>·</span><span x-text="fileCount+' 个文件'"></span></p>
-    </header>
-    <label class="review-search"><i data-lucide="search"></i><input x-model="s.review.query" type="search" aria-label="筛选变更文件" placeholder="筛选文件…"></label>
-    <div class="review-list" id="review-file-list" @scroll="rememberReviewScroll('list',$el)">
-      <p class="review-note" x-show="!fileCount">工作区干净</p>
-      <div class="review-note" x-show="fileCount && !reviewGroups.length">没有匹配的文件。<button type="button" class="review-link" @click="s.review.query=''">清除筛选</button></div>
-      <template x-for="group in reviewGroups" :key="group.id">
-        <section class="review-group">
-          <h3><span x-text="group.label"></span><small x-text="group.files.length"></small></h3>
-          <div class="review-group-rows"><template x-for="file in group.files" :key="file.path">
-            <div class="review-file" :class="{'review-current':reviewIsCurrent(file)}">
-              <label class="review-check"><input type="checkbox" :checked="isSelected(file)" @change="toggleFile(file)"
-                :disabled="s.commitBusy || s.commitUncertain || file.group==='conflict'" :aria-label="'选择 '+group.label+' '+file.path"></label>
-              <button type="button" class="review-filename" :aria-pressed="reviewIsCurrent(file)" @click="chooseReviewFile(file)"
-                :title="file.old ? file.old+' → '+file.path : file.path" :aria-label="'查看'+group.label+'差异 · '+file.path">
-                <i data-lucide="file-text"></i><span><b x-text="file.path.split('/').at(-1)"></b>
-                  <small x-show="file.old || file.path.includes('/')" x-text="file.old ? file.old+' → '+file.path : file.path.slice(0,file.path.lastIndexOf('/'))"></small>
-                </span><em :data-code="file.code" x-text="file.code"></em><i class="review-chevron" data-lucide="chevron-right"></i>
-              </button>
-            </div>
-          </template></div>
-        </section>
-      </template>
-    </div>
-    <form class="review-composer" @submit.prevent="if (!reviewBlocker) submitSelected()">
-      <div class="review-compose-head"><label for="review-message">提交说明</label><small x-text="'已选 '+selectedText"></small></div>
-      <textarea id="review-message" rows="2" x-model="s.commitDraft" :disabled="s.commitBusy || s.commitUncertain" placeholder="用中文写下本次改动…"
-        @keydown.meta.enter.prevent="if (!reviewBlocker) submitSelected()" @keydown.ctrl.enter.prevent="if (!reviewBlocker) submitSelected()"></textarea>
-      <div class="review-submit-actions">
-        <button type="submit" class="review-submit" :disabled="s.commitBusy || !!reviewBlocker || !s.selected.length || !s.commitDraft.trim()">
-          <i data-lucide="git-commit-horizontal"></i><span x-text="s.commitBusy?'正在提交…':'提交所选改动'"></span></button>
-        <button type="button" class="review-secondary" @click="suggestCommitMessage()" :disabled="!s.selected.length || s.commitUncertain || s.commitBusy || !!s.running || selectedAgentOption?.questions===false">生成说明</button>
-        <button type="button" class="review-link" x-show="s.running" @click="cancel()">停止</button>
+      <form class="review-composer" @submit.prevent="if (!reviewBlocker) submitSelected()">
+        <div class="review-compose-head"><label for="review-message">提交说明</label><small>已选 <span x-roll="selectedFileCount"></span> 个文件<span x-show="selectedFileCount!==s.selected.length"> · <span x-roll="s.selected.length"></span> 组改动</span></small></div>
+        <textarea id="review-message" rows="2" x-model="s.commitDraft" :disabled="s.commitBusy || s.commitUncertain" placeholder="用中文写下本次改动…"
+          @keydown.meta.enter.prevent="if (!reviewBlocker) submitSelected()" @keydown.ctrl.enter.prevent="if (!reviewBlocker) submitSelected()"></textarea>
+        <div class="review-submit-actions">
+          <button type="submit" class="review-submit" :disabled="s.commitBusy || !!reviewBlocker || !s.selected.length || !s.commitDraft.trim()">
+            <i data-lucide="git-commit-horizontal"></i><span x-text="s.commitBusy?'正在提交…':'提交所选改动'"></span></button>
+          <button type="button" class="review-secondary" @click="suggestCommitMessage()" :disabled="!s.selected.length || s.commitUncertain || s.commitBusy || !!s.running || selectedAgentOption?.questions===false">生成说明</button>
+          <button type="button" class="review-link" x-show="s.running" @click="cancel()">停止</button>
+        </div>
+        <p class="review-notice" role="status" x-show="reviewBlocker" x-text="reviewBlocker"></p>
+        <p class="review-commit-error" role="alert" x-show="s.commitError" x-text="s.commitError"></p>
+        <button type="button" class="review-link" x-show="s.commitUncertain" @click="recheckCommit()" :disabled="s.commitBusy">重新核对历史</button>
+        <p class="review-receipt" role="status" x-show="s.lastCommit">已提交 <code x-text="short(s.lastCommit)"></code>
+          <button type="button" class="review-link" @click="openTimeline(s.lastCommit)">在时间线中查看</button></p>
+      </form>
+    </aside>
+    <div class="review-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整变更文件栏宽度"
+      aria-valuemin="210" :aria-valuenow="s.review.width" @keydown="stepReviewResize($event)"
+      @pointerdown="startReviewResize($event)" @pointermove="resizeReview($event)"></div>
+    <section class="review-reader" aria-label="文件差异">
+      <header class="review-reader-head">
+        <div class="review-reader-tools">
+          <div class="review-file-title"><span class="review-glyph" aria-hidden="true"><i data-lucide="file-diff"></i></span><h2 id="review-patch-title" tabindex="-1" x-text="s.review.detail?.file.path.split('/').at(-1) || '文件差异'"></h2></div>
+          <button type="button" class="review-pane-control" @click="showReviewPane('list')"
+            :aria-label="compactWorkbench?'返回变更文件':s.review.desktopPane==='patch'?'展开变更文件':'收起文件差异'"
+            :title="compactWorkbench?'返回变更文件':s.review.desktopPane==='patch'?'展开变更文件':'收起文件差异'"><i data-lucide="panel-right"></i><span class="review-narrow-label">返回文件</span></button>
+        </div>
+        <p class="review-path" x-show="s.review.detail"><b x-text="reviewLabel(s.review.detail?.file.group)"></b><span>·</span><code x-text="s.review.detail?.file.old ? s.review.detail.file.old+' → '+s.review.detail.file.path : s.review.detail?.file.path"></code></p>
+      </header>
+      <div class="review-diff-toolbar" x-show="s.review.detail">
+        <div class="review-modes" :data-mode="s.review.layout" role="group" aria-label="差异显示方式">
+          <button type="button" :aria-pressed="s.review.layout==='unified'" @click="s.review.layout='unified'">统一</button>
+          <button type="button" :aria-pressed="s.review.layout==='split'" @click="s.review.layout='split'">并排</button>
+          <button type="button" :aria-pressed="s.review.layout==='raw'" @click="s.review.layout='raw'">原始补丁</button>
+        </div>
+        <template x-if="s.review.detail"><button type="button" class="review-secondary" :disabled="!currentPatchChange(s.review.detail) || s.commitBusy || s.commitUncertain || s.review.detail.file.group==='conflict'"
+          @click="toggleFile(currentPatchChange(s.review.detail))" x-text="isSelected(s.review.detail.file)?'移出本次提交':'加入本次提交'"></button></template>
       </div>
-      <p class="review-notice" role="status" x-show="reviewBlocker" x-text="reviewBlocker"></p>
-      <p class="review-commit-error" role="alert" x-show="s.commitError" x-text="s.commitError"></p>
-      <button type="button" class="review-link" x-show="s.commitUncertain" @click="recheckCommit()" :disabled="s.commitBusy">重新核对历史</button>
-      <p class="review-receipt" role="status" x-show="s.lastCommit">已提交 <code x-text="short(s.lastCommit)"></code>
-        <button type="button" class="review-link" @click="openTimeline(s.lastCommit)">在时间线中查看</button></p>
-    </form>
-  </aside>
-  <div class="review-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整变更文件栏宽度"
-    aria-valuemin="210" :aria-valuenow="s.review.width" @keydown="stepReviewResize($event)"
-    @pointerdown="startReviewResize($event)" @pointermove="resizeReview($event)"></div>
-  <section class="review-reader" aria-label="文件差异">
-    <header class="review-reader-head">
-      <div class="review-reader-tools"><span><i data-lucide="file-diff"></i> 工作区差异</span>
-        <button type="button" class="review-pane-control" @click="showReviewPane('list')"
-          :aria-label="compactWorkbench?'返回变更文件':s.review.desktopPane==='patch'?'展开变更文件':'收起文件差异'"
-          :title="compactWorkbench?'返回变更文件':s.review.desktopPane==='patch'?'展开变更文件':'收起文件差异'"><i data-lucide="panel-right"></i><span class="review-narrow-label">返回文件</span></button>
-      </div>
-      <h1 id="review-patch-title" tabindex="-1" x-text="s.review.detail?.file.path.split('/').at(-1) || '文件差异'"></h1>
-      <p class="review-path" x-show="s.review.detail"><b x-text="reviewLabel(s.review.detail?.file.group)"></b><span>·</span><code x-text="s.review.detail?.file.old ? s.review.detail.file.old+' → '+s.review.detail.file.path : s.review.detail?.file.path"></code></p>
-    </header>
-    <div class="review-diff-toolbar" x-show="s.review.detail">
-      <div class="review-modes" role="group" aria-label="差异显示方式">
-        <button type="button" :aria-pressed="s.review.layout==='unified'" @click="s.review.layout='unified'">统一</button>
-        <button type="button" :aria-pressed="s.review.layout==='split'" @click="s.review.layout='split'">并排</button>
-        <button type="button" :aria-pressed="s.review.layout==='raw'" @click="s.review.layout='raw'">原始补丁</button>
-      </div>
-      <template x-if="s.review.detail"><button type="button" class="review-secondary" :disabled="!currentPatchChange(s.review.detail) || s.commitBusy || s.commitUncertain || s.review.detail.file.group==='conflict'"
-        @click="toggleFile(currentPatchChange(s.review.detail))" x-text="isSelected(s.review.detail.file)?'移出本次提交':'加入本次提交'"></button></template>
-    </div>
-    <div class="review-patch" id="review-diff" tabindex="0" role="region" aria-label="差异代码" @scroll="rememberReviewScroll('patch',$el)">
-      <div class="review-clean" x-show="!s.review.detail"><i data-lucide="circle-check"></i><p>当前工作区没有改动</p></div>
-      <template x-if="s.review.detail"><div>
-        <p class="review-note" role="status" x-show="s.review.detail.pending">正在读取差异…</p>
-        <div class="review-note" role="alert" x-show="s.review.detail.error"><span x-text="s.review.detail.error"></span>
-          <button class="review-link" type="button" @click="refresh(projectId,false)">重新读取</button></div>
-        <template x-if="s.review.detail.patch"><div>
-          <p class="review-note" x-show="s.review.detail.patch.truncated">仅显示部分内容</p>
-          <template x-if="s.review.layout==='raw' || !s.review.detail.patch.lines.length"><pre class="review-raw" x-text="s.review.layout!=='raw' && s.review.detail.patch.kind==='binary'?'二进制文件':s.review.detail.patch.raw||(s.review.detail.patch.kind==='new'?'空文件':'没有可显示的文本差异。')"></pre></template>
-          <template x-if="s.review.layout!=='raw' && s.review.detail.patch.lines.length"><div class="review-lines" :class="{'review-split':s.review.layout==='split'}">
-            <div class="review-split-head" x-show="s.review.layout==='split'"><span>旧版</span><span>新版</span></div>
-            <template x-for="(row,index) in reviewRows" :key="s.review.layout+'/'+index"><div>
-              <template x-if="row.heading"><div class="review-hunk" x-text="row.heading"></div></template>
-              <template x-if="!row.heading && s.review.layout==='unified' && row.line"><div class="review-line" :data-kind="row.line.kind">
-                <button class="review-number" :disabled="row.line.old==null || s.review.detail.file.group==='conflict'" :aria-hidden="row.line.old==null"
-                  :aria-label="'查看旧版第 '+row.line.old+' 行的来源'" @click="lookupLine(s.review.detail,row.line,true)" x-text="row.line.old??''"></button>
-                <button class="review-number" :disabled="row.line.new==null || s.review.detail.file.group==='conflict'" :aria-hidden="row.line.new==null"
-                  :aria-label="'查看新版第 '+row.line.new+' 行的来源'" @click="lookupLine(s.review.detail,row.line,false)" x-text="row.line.new??''"></button>
-                <i x-text="reviewLineSign(row.line)"></i><code x-text="row.line.text||' '"></code>
-              </div></template>
-              <template x-if="!row.heading && s.review.layout==='split'"><div class="review-pair">
-                <template x-for="side in ['left','right']" :key="side"><div class="review-half" :data-kind="row[side]?.kind || 'blank'">
-                  <button class="review-number" :disabled="!row[side] || s.review.detail.file.group==='conflict'" :aria-hidden="!row[side]"
-                    :aria-label="'查看'+(side==='left'?'旧':'新')+'版第 '+(side==='left'?row.left?.old:row.right?.new)+' 行的来源'"
-                    @click="lookupLine(s.review.detail,row[side],side==='left')" x-text="(side==='left'?row.left?.old:row.right?.new)??''"></button>
-                  <i x-text="reviewLineSign(row[side])"></i><code x-text="row[side]?.text || ' '"></code>
+      <div class="review-patch" id="review-diff" tabindex="0" role="region" aria-label="差异代码" @scroll="rememberReviewScroll('patch',$el)">
+        <div class="review-clean" x-show="!s.review.detail"><i data-lucide="circle-check"></i><p>当前工作区没有改动</p></div>
+        <template x-if="s.review.detail"><div>
+          <p class="review-note" role="status" x-show="s.review.detail.pending">正在读取差异…</p>
+          <div class="review-note" role="alert" x-show="s.review.detail.error"><span x-text="s.review.detail.error"></span>
+            <button class="review-link" type="button" @click="refresh(projectId,false)">重新读取</button></div>
+          <template x-if="s.review.detail.patch"><div>
+            <p class="review-note" x-show="s.review.detail.patch.truncated">仅显示部分内容</p>
+            <template x-if="s.review.layout==='raw' || !s.review.detail.patch.lines.length"><pre class="review-raw" x-text="s.review.layout!=='raw' && s.review.detail.patch.kind==='binary'?'二进制文件':s.review.detail.patch.raw||(s.review.detail.patch.kind==='new'?'空文件':'没有可显示的文本差异。')"></pre></template>
+            <template x-if="s.review.layout!=='raw' && s.review.detail.patch.lines.length"><div class="review-lines" :class="{'review-split':s.review.layout==='split'}">
+              <div class="review-split-head" x-show="s.review.layout==='split'"><span>旧版</span><span>新版</span></div>
+              <template x-for="(row,index) in reviewRows" :key="s.review.layout+'/'+index"><div>
+                <template x-if="row.heading"><div class="review-hunk" x-text="row.heading"></div></template>
+                <template x-if="!row.heading && s.review.layout==='unified' && row.line"><div class="review-line" :data-kind="row.line.kind">
+                  <button class="review-number" :disabled="row.line.old==null || s.review.detail.file.group==='conflict'" :aria-hidden="row.line.old==null"
+                    :aria-label="'查看旧版第 '+row.line.old+' 行的来源'" @click="lookupLine(s.review.detail,row.line,true)" x-text="row.line.old??''"></button>
+                  <button class="review-number" :disabled="row.line.new==null || s.review.detail.file.group==='conflict'" :aria-hidden="row.line.new==null"
+                    :aria-label="'查看新版第 '+row.line.new+' 行的来源'" @click="lookupLine(s.review.detail,row.line,false)" x-text="row.line.new??''"></button>
+                  <i x-text="reviewLineSign(row.line)"></i><code x-text="row.line.text||' '"></code>
+                </div></template>
+                <template x-if="!row.heading && s.review.layout==='split'"><div class="review-pair">
+                  <template x-for="side in ['left','right']" :key="side"><div class="review-half" :data-kind="row[side]?.kind || 'blank'">
+                    <button class="review-number" :disabled="!row[side] || s.review.detail.file.group==='conflict'" :aria-hidden="!row[side]"
+                      :aria-label="'查看'+(side==='left'?'旧':'新')+'版第 '+(side==='left'?row.left?.old:row.right?.new)+' 行的来源'"
+                      @click="lookupLine(s.review.detail,row[side],side==='left')" x-text="(side==='left'?row.left?.old:row.right?.new)??''"></button>
+                    <i x-text="reviewLineSign(row[side])"></i><code x-text="row[side]?.text || ' '"></code>
+                  </div></template>
                 </div></template>
               </div></template>
             </div></template>
           </div></template>
         </div></template>
-      </div></template>
-    </div>
-    <template x-if="s.review.detail?.lookup"><aside class="review-origin" aria-label="所选行来源">
-      <p role="status" x-text="s.review.detail.lookup.pending?'正在查询来源…':s.review.detail.lookup.error || (s.review.detail.lookup.value ? s.review.detail.lookup.value.path+' · 第 '+s.review.detail.lookup.value.line+' 行' : '该行尚未提交')"></p>
-      <div><button type="button" class="review-link" x-show="s.review.detail.lookup.value" @click="openTimeline(s.review.detail.lookup.value.commit.sha)" x-text="s.review.detail.lookup.value?.commit.subject"></button>
-        <button type="button" class="review-link" x-show="!s.review.detail.lookup.pending && !s.review.detail.lookup.error" :disabled="!!s.running || selectedAgentOption?.questions===false" @click="explainLine(s.review.detail)">用 Agent 解释这一行</button>
-        <button type="button" class="review-link" @click="s.review.detail.lookup=null">关闭</button></div>
-    </aside></template>
-  </section>
+      </div>
+      <template x-if="s.review.detail?.lookup"><aside class="review-origin" aria-label="所选行来源">
+        <p role="status" x-text="s.review.detail.lookup.pending?'正在查询来源…':s.review.detail.lookup.error || (s.review.detail.lookup.value ? s.review.detail.lookup.value.path+' · 第 '+s.review.detail.lookup.value.line+' 行' : '该行尚未提交')"></p>
+        <div><button type="button" class="review-link" x-show="s.review.detail.lookup.value" @click="openTimeline(s.review.detail.lookup.value.commit.sha)" x-text="s.review.detail.lookup.value?.commit.subject"></button>
+          <button type="button" class="review-link" x-show="!s.review.detail.lookup.pending && !s.review.detail.lookup.error" :disabled="!!s.running || selectedAgentOption?.questions===false" @click="explainLine(s.review.detail)">用 Agent 解释这一行</button>
+          <button type="button" class="review-link" @click="s.review.detail.lookup=null">关闭</button></div>
+      </aside></template>
+    </section>
+  </div>
 </section>
