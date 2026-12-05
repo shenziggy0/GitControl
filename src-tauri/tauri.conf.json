@@ -1,6 +1,6 @@
 {
   "productName": "GitControl",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "identifier": "com.ziggy.gitcontrol",
   "build": {
     "beforeDevCommand": "npm run dev",
