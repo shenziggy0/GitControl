@@ -15,13 +15,17 @@
         <button type="button" @click="timelinePane('inspector')" :aria-pressed="s.timeline.hidden!=='inspector'" aria-label="显示或收起提交检查器" title="显示或收起提交检查器"><i data-lucide="panel-right"></i></button>
       </div>
     </div>
-    <figure class="tl-activity">
+    <figure class="tl-activity" :class="{'tl-activity-collapsed':activityCollapsed}">
       <figcaption class="tl-activity-summary">
-        <h2>提交活动</h2>
+        <h2><button type="button" class="tl-activity-toggle" data-tl-focus="activity" @click="toggleActivityChart()"
+          :aria-expanded="!activityCollapsed" aria-controls="timeline-activity-plot"
+          :aria-label="activityCollapsed?'展开提交活动图':'收起提交活动图'" :title="activityCollapsed?'展开提交活动图':'收起提交活动图'">
+          提交活动<i data-lucide="chevron-down"></i>
+        </button></h2>
         <div class="tl-activity-total"><strong x-roll="s.graphBusy?'…':timelineActivity.total"></strong><span>次提交</span></div>
         <p class="tl-activity-period"><span>近 30 天</span><span aria-hidden="true">·</span><span x-text="timelineActivity.activeDays+' 个活跃日'"></span></p>
       </figcaption>
-      <div class="tl-plot">
+      <div class="tl-plot" id="timeline-activity-plot" :hidden="activityCollapsed">
         <div class="tl-plot-scale" aria-hidden="true"><span x-text="timelineActivity.peak"></span><span>0</span></div>
         <ol class="tl-bars" aria-label="每日提交数">
           <template x-for="day in timelineActivity.days" :key="day.date">
@@ -72,7 +76,7 @@
         </div>
       </div>
       <label class="tl-search"><i data-lucide="search"></i><input x-ref="timelineSearch" type="search" aria-label="筛选时间线" placeholder="搜索提交说明、标签或哈希" :value="s.timeline.query" @input="s.timeline.query=$el.value;timelineFilterChanged()"></label>
-      <div class="historyscroll tl-records" x-ref="historyList" id="history-list" :aria-busy="s.graphBusy" x-show="timelineVisible.length"></div>
+      <div class="historyscroll tl-records" x-ref="historyList" id="history-list" role="group" aria-label="提交列表" aria-describedby="timeline-keyboard-help" :aria-busy="s.graphBusy" x-show="timelineVisible.length"></div>
       <div class="tl-empty" x-show="!timelineVisible.length">
         <i data-lucide="git-graph"></i>
         <strong x-text="s.graphBusy?'正在读取提交历史…':s.timeline.historyError?'无法读取提交历史':s.timeline.query||s.timeline.tagged?'没有匹配的提交':s.repo?.head?'当前范围没有可读的提交':'仓库尚无提交'"></strong>
@@ -81,6 +85,7 @@
       </div>
       <nav class="tl-pages" aria-label="提交记录分页" x-show="timelineVisible.length">
         <span x-text="pageRange"></span>
+        <span class="tl-key-hint" id="timeline-keyboard-help">↑↓ 选记录 · 回车看详情 · → 看引用</span>
         <button type="button" :disabled="s.page===0" @click="turnPage(-1)" title="上一页" aria-label="上一页"><i data-lucide="chevron-left"></i></button>
         <button type="button" :disabled="s.page+1>=pageCount" @click="turnPage(1)" title="下一页" aria-label="下一页"><i data-lucide="chevron-right"></i></button>
       </nav>
@@ -94,7 +99,7 @@
       </button>
       <div x-show="s.timeline.patch" class="tl-patch"><!-- timeline-diff --></div>
       <div class="tl-detail" x-show="!s.timeline.patch&&timelineCommit">
-        <div class="tl-caption"><h2>提交详情</h2> <button class="tl-copy" type="button" @click="copyTimelineOid()" :title="'复制完整提交号 · '+(timelineCommit?.sha||'')" aria-label="复制完整提交号"><i data-lucide="git-commit-horizontal"></i><code :title="timelineCommit?.sha" x-text="short(timelineCommit?.sha)"></code></button></div>
+        <div class="tl-caption"><h2 tabindex="-1" data-tl-focus="details">提交详情</h2> <button class="tl-copy" type="button" @click="copyTimelineOid()" :title="'复制完整提交号 · '+(timelineCommit?.sha||'')" aria-label="复制完整提交号"><i data-lucide="git-commit-horizontal"></i><code :title="timelineCommit?.sha" x-text="short(timelineCommit?.sha)"></code></button></div>
         <h3 class="tl-subject" x-text="timelineCommit?.subject"></h3>
         <div class="tl-chips">
           <template x-for="ref in timelineRefs" :key="ref.kind+'/'+ref.name"><span :title="ref.kind==='local'?'本地分支':ref.kind==='remote'?'云端分支':'标签'" x-text="ref.name" :class="'tl-ref-'+ref.kind"></span></template>

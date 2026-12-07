@@ -11,7 +11,10 @@ pub(super) fn lock_write<'a>(app: &'a App, p: &Project) -> Result<WriteGuard<'a>
     if !app.writes.lock().unwrap().insert(p.path.clone()) {
         return Err("当前仓库已有写入操作正在处理。".into());
     }
-    Ok(WriteGuard(app, p.path.clone()))
+    let guard = WriteGuard(app, p.path.clone());
+    // A queued operation may have resolved the project just before it was removed.
+    app.project(&p.id)?;
+    Ok(guard)
 }
 
 #[tauri::command]
@@ -163,20 +166,69 @@ pub async fn workspace_search(
     .await
 }
 
+#[derive(Default)]
+pub(super) struct PushPreviews {
+    slots: HashMap<String, (String, Option<git::SyncPreview>)>,
+}
+
+impl PushPreviews {
+    pub(super) fn begin(&mut self, id: &str, token: &str) {
+        self.slots.insert(id.to_owned(), (token.to_owned(), None));
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        id: &str,
+        token: &str,
+        preview: git::SyncPreview,
+    ) -> Result<()> {
+        let slot = self
+            .slots
+            .get_mut(id)
+            .filter(|(current, _)| current == token)
+            .ok_or("推送预览已失效，请重新核对。")?;
+        slot.1 = Some(preview);
+        Ok(())
+    }
+
+    pub(super) fn take(&mut self, id: &str, token: &str) -> Result<git::SyncPreview> {
+        let preview = self
+            .slots
+            .get_mut(id)
+            .filter(|(current, _)| current == token)
+            .and_then(|(_, value)| value.take())
+            .ok_or("推送预览已失效，请重新核对。")?;
+        self.slots.remove(id);
+        Ok(preview)
+    }
+
+    pub(super) fn invalidate(&mut self, id: &str) {
+        self.slots.remove(id);
+    }
+}
+
 #[tauri::command]
 pub async fn repo_sync_preview(app: AppHandle, project_id: String, pushing: bool) -> Result<Value> {
+    let token = uuid::Uuid::new_v4().to_string();
+    let state = app.state::<App>();
+    let project = if pushing {
+        // Reserve before starting network I/O. A removed or superseded request can never publish over its successor.
+        let mut previews = state.push_previews.lock().unwrap();
+        let project = state.project(&project_id)?;
+        previews.begin(&project_id, &token);
+        project
+    } else {
+        state.project(&project_id)?
+    };
     background(move || {
-        let state = app.state::<App>();
-        let p = state.project(&project_id)?;
-        let preview = git::sync_preview(&p, pushing)?;
-        let token = uuid::Uuid::new_v4().to_string();
+        let preview = git::sync_preview(&project, pushing)?;
         let response = json!({"token":token, "preview":preview});
         if pushing {
-            state
-                .push_previews
-                .lock()
-                .unwrap()
-                .insert(project_id, (token, preview));
+            app.state::<App>().push_previews.lock().unwrap().publish(
+                &project_id,
+                &token,
+                preview,
+            )?;
         }
         Ok(response)
     })
@@ -189,16 +241,11 @@ pub async fn repo_push(app: AppHandle, project_id: String, token: String) -> Res
         let state = app.state::<App>();
         let p = state.project(&project_id)?;
         let _write = lock_write(&state, &p)?;
-        let preview = {
-            let mut previews = state.push_previews.lock().unwrap();
-            if previews
-                .get(&project_id)
-                .is_none_or(|(current, _)| *current != token)
-            {
-                return Err("推送预览已失效，请重新核对。".into());
-            }
-            previews.remove(&project_id).unwrap().1
-        };
+        let preview = state
+            .push_previews
+            .lock()
+            .unwrap()
+            .take(&project_id, &token)?;
         git::push_preview(&p, &preview)
     })
     .await

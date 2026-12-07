@@ -66,18 +66,9 @@ pub fn commit(
     if chosen.is_empty() {
         return Err("请明确要提交的改动。".into());
     }
-    let git_dir = PathBuf::from(read(project, &["rev-parse", "--absolute-git-dir"])?);
-    for marker in [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-        "sequencer",
-    ] {
-        if git_dir.join(marker).exists() {
-            return Err("当前有进行中的 Git 操作，请在终端处理后再提交。".into());
-        }
+    let git_dir = worktree_git_dir(project)?;
+    if operation_in_progress(&git_dir) {
+        return Err("当前有进行中的 Git 操作，请在终端处理后再提交。".into());
     }
     let index = git_dir.join("index");
     let mut lock = IndexLock(git_dir.join("index.lock"), false);
@@ -99,6 +90,7 @@ pub fn commit(
     let valid = |next: &Status| {
         next.head == expected.head
             && next.branch == expected.branch
+            && !next.operation_in_progress
             && chosen.iter().all(|c| next.files.contains(c))
             && !next.files.iter().any(|c| c.group == "conflict")
     };
@@ -123,11 +115,8 @@ pub fn commit(
     let mut staged = HashSet::new();
     let mut working = HashSet::new();
     for change in chosen {
-        if change.group == "staged" {
-            staged.insert(change.path.as_str());
-            if let Some(old) = change.old.as_deref() {
-                staged.insert(old);
-            }
+        let paths = if change.group == "staged" {
+            &mut staged
         } else {
             if current
                 .files
@@ -142,9 +131,13 @@ pub fn commit(
                     change.path
                 ));
             }
-            working.insert(change.path.as_str());
+            &mut working
+        };
+        paths.insert(change.path.as_str());
+        // A rename removes its source. A copy leaves that path and its independent edits alone.
+        if change.code == "R" {
             if let Some(old) = change.old.as_deref() {
-                working.insert(old);
+                paths.insert(old);
             }
         }
     }

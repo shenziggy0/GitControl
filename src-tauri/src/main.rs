@@ -76,7 +76,7 @@ struct App {
     agent_generation: AtomicU64,
     journal: Mutex<HashMap<String, Journal>>,
     writes: Mutex<HashSet<PathBuf>>,
-    push_previews: Mutex<HashMap<String, (String, git::SyncPreview)>>,
+    push_previews: Mutex<workbench::PushPreviews>,
 }
 impl App {
     fn project(&self, id: &str) -> Result<Project> {
@@ -180,19 +180,6 @@ impl App {
             }
         }
     }
-
-    fn stop_project(&self, id: &str) {
-        self.terminal.lock().unwrap().remove(id);
-        let requests = self.agents.lock().unwrap();
-        if let Some(request) = requests.get(id) {
-            request.canceled.store(true, Ordering::SeqCst);
-            if !request.writes.load(Ordering::SeqCst) {
-                agent::stop(&request.pid);
-            }
-        }
-        self.sessions.lock().unwrap().remove(id);
-        self.push_previews.lock().unwrap().remove(id);
-    }
 }
 
 async fn background<T: Send + 'static>(
@@ -209,12 +196,20 @@ fn project_list(state: State<App>) -> Settings {
 }
 
 #[tauri::command]
-async fn project_open(app: AppHandle) -> Result<Option<Project>> {
+async fn project_open(
+    app: AppHandle,
+    kind: Option<workspace::ProjectKind>,
+) -> Result<Option<Project>> {
     background(move || {
-        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        let title = match kind {
+            Some(workspace::ProjectKind::Git) => "选择要打开的 Git 仓库",
+            Some(workspace::ProjectKind::Folder) => "选择要巡检的父目录",
+            None => "打开仓库或文件夹",
+        };
+        let Some(folder) = app.dialog().file().set_title(title).blocking_pick_folder() else {
             return Ok(None);
         };
-        let path = workspace::project(&folder.into_path().map_err(|e| e.to_string())?)?;
+        let path = workspace::workflow_path(&folder.into_path().map_err(|e| e.to_string())?, kind)?;
         let state = app.state::<App>();
         state.update(|settings| {
             let project = settings.register(path);
@@ -345,15 +340,29 @@ async fn project_select(app: AppHandle, project_id: String) -> Result<()> {
 
 #[tauri::command]
 fn project_remove(state: State<App>, project_id: String) -> Result<Settings> {
+    let project = state.project(&project_id)?;
+    let _write = workbench::lock_write(&state, &project)?;
+    let agents = state.agents.lock().unwrap();
+    if agents.contains_key(&project_id) {
+        return Err("Agent 任务正在运行，请等待完成或先停止任务。".into());
+    }
+    let mut previews = state.push_previews.lock().unwrap();
     let next = state.update(|s| {
-        s.projects.retain(|p| p.id != project_id);
-        if s.selected.as_deref() == Some(&project_id) {
-            s.selected = s.projects.first().map(|p| p.id.clone());
-        }
+        s.remove(&project_id)?;
         Ok(s.clone())
     })?;
-    state.stop_project(&project_id);
+    state.terminal.lock().unwrap().remove(&project_id);
+    state.sessions.lock().unwrap().remove(&project_id);
+    previews.invalidate(&project_id);
     Ok(next)
+}
+
+#[tauri::command]
+fn project_restore(state: State<App>, project_id: String) -> Result<Settings> {
+    state.update(|s| {
+        s.restore(&project_id)?;
+        Ok(s.clone())
+    })
 }
 #[tauri::command]
 async fn repo_status(state: State<'_, App>, project_id: String) -> Result<git::Status> {
@@ -516,8 +525,8 @@ fn terminal_open(
     cols: u16,
     events: Channel<Value>,
 ) -> Result<String> {
-    let project = state.project(&project_id)?;
     let mut sessions = state.terminal.lock().unwrap();
+    let project = state.project(&project_id)?;
     let terminal = terminal::Terminal::open(&project.path, rows, cols, events)?;
     let id = terminal.id.clone();
     sessions.insert(project_id, terminal);
@@ -676,16 +685,16 @@ async fn agent_send(
     purpose: Option<String>,
     events: Channel<Value>,
 ) -> Result<()> {
-    let project = app.state::<App>().project(&project_id)?;
     let request = Request {
         pid: Arc::new(Mutex::new(None)),
         canceled: Arc::new(AtomicBool::new(false)),
         writes: Arc::new(AtomicBool::new(false)),
         id: request_id.clone(),
     };
-    let (cli, generation, session) = {
+    let (project, cli, generation, session) = {
         let state = app.state::<App>();
         let mut agents = state.agents.lock().unwrap();
+        let project = state.project(&project_id)?;
         if agents.contains_key(&project_id) {
             return Err("当前项目已有请求正在处理。".into());
         }
@@ -698,6 +707,7 @@ async fn agent_send(
             state.sessions.lock().unwrap().get(&project_id).cloned()
         };
         (
+            project,
             active_agent(settings.agent_kind, &installed).cloned(),
             state.agent_generation.load(Ordering::SeqCst),
             session,
@@ -857,6 +867,7 @@ fn main() {
             project_open_child,
             project_select,
             project_remove,
+            project_restore,
             repo_status,
             repo_compare,
             remote_refresh,

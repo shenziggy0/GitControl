@@ -365,6 +365,7 @@ pub struct SyncPreview {
     pub remote_ref: String,
     pub remote_oid: String,
     pub target: String,
+    pub target_id: String,
     pub commits: Vec<Commit>,
     pub can_push: bool,
     pub total: u32,
@@ -400,17 +401,8 @@ fn safe_target(url: &str) -> String {
     without_query.rsplit('@').next().unwrap_or("").to_owned()
 }
 
-pub fn sync_preview(p: &Project, pushing: bool) -> Result<SyncPreview, String> {
-    let current = status_with_tags(p, false)?;
-    if current.remotes.is_empty() {
-        return Err("尚未配置远端。".into());
-    }
-    let branch = current
-        .local
-        .iter()
-        .find(|b| Some(&b.name) == current.branch.as_ref())
-        .filter(|b| current.remotes.contains(&b.remote) && b.merge.starts_with("refs/heads/"))
-        .ok_or("当前分支尚未关联远端上游。")?;
+// Resolve and validate using local Git configuration only. Preview contacts the resolved URL separately.
+pub(super) fn sync_url(p: &Project, branch: &Branch, pushing: bool) -> Result<String, String> {
     let mode = if pushing {
         &["remote", "get-url", "--push", "--all", "--", &branch.remote][..]
     } else {
@@ -437,6 +429,21 @@ pub fn sync_preview(p: &Project, pushing: bool) -> Result<SyncPreview, String> {
     if read(p, &["ls-remote", "--get-url", "--", &url])? != url {
         return Err("该远端地址会被再次重写，请在项目终端操作。".into());
     }
+    Ok(url)
+}
+
+pub fn sync_preview(p: &Project, pushing: bool) -> Result<SyncPreview, String> {
+    let current = status_with_tags(p, false)?;
+    if current.remotes.is_empty() {
+        return Err("尚未配置远端。".into());
+    }
+    let branch = current
+        .local
+        .iter()
+        .find(|b| Some(&b.name) == current.branch.as_ref())
+        .filter(|b| current.remotes.contains(&b.remote) && b.merge.starts_with("refs/heads/"))
+        .ok_or("当前分支尚未关联远端上游。")?;
+    let url = sync_url(p, branch, pushing)?;
     let remote_oid = target_oid(p, &url, &branch.merge)?;
     let counts =
         divergence(p, &branch.oid, &remote_oid).ok_or("当前缺少远端历史，请刷新后再核对。")?;
@@ -457,6 +464,7 @@ pub fn sync_preview(p: &Project, pushing: bool) -> Result<SyncPreview, String> {
         remote_ref: branch.merge.clone(),
         remote_oid,
         target: safe_target(&url),
+        target_id: url_identity(&url),
         commits,
         can_push: pushing && counts[0] > 0 && counts[1] == 0,
         total,

@@ -66,7 +66,8 @@ export function mountGraph(state, Alpine, pageSize) {
   let lastEntrance = '';
   let refTrigger;
   refDialog.addEventListener('close',()=>{
-    refTrigger?.focus({preventScroll:true});
+    const target = refTrigger?.isConnected ? refTrigger : list.querySelector('.graph-row[tabindex="0"]');
+    target?.focus({preventScroll:true});
     refTrigger=null;
   });
   function showRefs(refs, trigger) {
@@ -114,7 +115,7 @@ export function mountGraph(state, Alpine, pageSize) {
       // Native buttons can prevent a text selection inside the row in WebKit.
       const entry=document.createElement('div');
       entry.className='graph-row';
-      entry.tabIndex=0;
+      entry.tabIndex=-1;
       entry.setAttribute('role','button');
       entry.dataset.sha=commit.sha;
       entry.style.height=h+'px';
@@ -150,21 +151,34 @@ export function mountGraph(state, Alpine, pageSize) {
         inspect();
       });
       entry.addEventListener('keydown', event => {
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault();
+          const neighbor = rows[start+offset+(event.key === 'ArrowUp' ? -1 : 1)];
+          if (neighbor) state.timelinePick(neighbor.commit, 'record');
+          return;
+        }
+        if (event.key === 'ArrowRight' && refs) {
+          event.preventDefault();
+          if (!event.repeat) showRefs(refs, entry);
+          return;
+        }
         if (event.key === ' ') event.preventDefault();
         if (event.key !== 'Enter') return;
         event.preventDefault();
-        if (!event.repeat) inspect();
+        if (!event.repeat) state.timelinePick(commit, 'details');
       });
       entry.addEventListener('keyup', event => {
-        if (event.key !== ' ') return;
+        if (event.key !== ' ' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault();
-        inspect();
+        state.timelinePick(commit, 'details');
       });
       item.append(entry);
       const refs=refsBySha.get(commit.sha);
       if (refs) {
         const referenceButton=document.createElement('button');
         referenceButton.type='button';
+        referenceButton.tabIndex=-1;
         referenceButton.className='row-pointers';
         referenceButton.title='查看 '+refs.length+' 个完整引用';
         referenceButton.setAttribute('aria-label',referenceButton.title);
@@ -204,7 +218,9 @@ export function mountGraph(state, Alpine, pageSize) {
     const pageKey = [layout,filter,state.s.page].join('|');
     const key = pageKey+'|'+JSON.stringify(labels.map(r=>[r.kind,r.name,r.oid]));
     const filtered = state.timelineVisible;
+    let restoreKeyboardFocus = false;
     if(key!==renderedPage){
+      restoreKeyboardFocus = list.contains(document.activeElement);
       const previous = list.scrollTop;
       const samePage = renderedPage.startsWith(pageKey+'|');
       if (state.s.timeline.query.trim() || state.s.timeline.tagged) {
@@ -226,8 +242,13 @@ export function mountGraph(state, Alpine, pageSize) {
     }
     const sha=state.s.focusSha;
     const focusKey = JSON.stringify([state.projectId,sha,state.s.focusSerial]);
-    for(const b of list.querySelectorAll('.graph-row')) b.setAttribute('aria-pressed',String(b.dataset.sha===sha));
     const node=sha&&list.querySelector('[data-sha="'+CSS.escape(sha)+'"]');
+    const tabStop = node || list.querySelector('.graph-row');
+    for(const entry of list.querySelectorAll('.graph-row')) {
+      entry.tabIndex = entry === tabStop ? 0 : -1;
+      entry.setAttribute('aria-pressed', String(entry === node));
+    }
+    if (restoreKeyboardFocus) tabStop?.focus({preventScroll:true});
     if (node && focusKey!==lastFocus && state.s.mode==='history' && list.getClientRects().length) {
       const rowTop = node.parentElement.offsetTop;
       if (rowTop < list.scrollTop || rowTop + node.offsetHeight > list.scrollTop + list.clientHeight) {

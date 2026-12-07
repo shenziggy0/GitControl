@@ -168,8 +168,16 @@ pub struct Tag {
     pub unavailable: bool,
 }
 #[derive(Clone, Deserialize, Serialize)]
+pub struct UpstreamUrls {
+    pub fetch_id: Option<String>,
+    pub push_id: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Status {
     pub kind: String,
+    #[serde(default)]
+    pub operation_in_progress: bool,
     pub branch: Option<String>,
     pub head: Option<String>,
     pub files: Vec<Change>,
@@ -178,6 +186,8 @@ pub struct Status {
     pub tags: Vec<Tag>,
     pub tags_error: Option<String>,
     pub remotes: Vec<String>,
+    #[serde(default)]
+    pub upstream_urls: Option<UpstreamUrls>,
 }
 
 fn file_stamp(path: &Path) -> String {
@@ -270,6 +280,28 @@ pub fn status(project: &Project) -> Result<Status, String> {
     status_with_tags(project, true)
 }
 
+fn worktree_git_dir(project: &Project) -> Result<PathBuf, String> {
+    let dir = project.path.join(".git");
+    if dir.is_dir() {
+        return Ok(dir);
+    }
+    // Linked worktrees and submodules keep their operation markers elsewhere.
+    read(project, &["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
+}
+
+fn operation_in_progress(git_dir: &Path) -> bool {
+    [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+    ]
+    .iter()
+    .any(|marker| git_dir.join(marker).exists())
+}
+
 fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, String> {
     if !project.path.is_dir() {
         return Err("项目目录已移动或不可访问。".into());
@@ -286,6 +318,7 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
     );
     let mut status = Status {
         kind: "git".into(),
+        operation_in_progress: false,
         branch: None,
         head: None,
         files: vec![],
@@ -294,6 +327,7 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
         tags: vec![],
         tags_error: None,
         remotes: vec![],
+        upstream_urls: None,
     };
     let raw = match result {
         Ok(raw) => raw,
@@ -303,6 +337,7 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
         }
         Err(err) => return Err(err),
     };
+    status.operation_in_progress = operation_in_progress(&worktree_git_dir(project)?);
     let mut records = raw.split('\0');
     while let Some(line) = records.next() {
         if let Some(b) = line.strip_prefix("# branch.head ") {
@@ -367,7 +402,11 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
             };
             status.files.push(Change {
                 path: path.into(),
-                old: old.clone(),
+                // In an RM record only the index renamed the file. The worktree edited its new path.
+                old: match code {
+                    b'R' | b'C' => old.clone(),
+                    _ => None,
+                },
                 group: group.into(),
                 code: (code as char).to_string(),
                 stamp,
@@ -387,6 +426,18 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
         .lines()
         .map(str::to_owned)
         .collect();
+    if include_tags {
+        if let Some(branch) = status.local.iter().find(|branch| {
+            status.branch.as_ref() == Some(&branch.name) && status.remotes.contains(&branch.remote)
+        }) {
+            status.upstream_urls = Some(UpstreamUrls {
+                fetch_id: remote_identity(project, &branch.remote).ok(),
+                push_id: workbench::sync_url(project, branch, true)
+                    .ok()
+                    .map(|url| url_identity(&url)),
+            });
+        }
+    }
     Ok(status)
 }
 
@@ -405,11 +456,15 @@ pub struct Remote {
     pub history_error: Option<String>,
 }
 pub fn remote_identity(project: &Project, name: &str) -> Result<String, String> {
-    use std::hash::{Hash, Hasher};
     let url = read(project, &["remote", "get-url", "--", name])?;
+    Ok(url_identity(&url))
+}
+
+fn url_identity(url: &str) -> String {
+    use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     url.hash(&mut hash);
-    Ok(format!("{:016x}", hash.finish()))
+    format!("{:016x}", hash.finish())
 }
 
 fn remote_refs(project: &Project, name: &str) -> Result<Vec<RemoteRef>, String> {

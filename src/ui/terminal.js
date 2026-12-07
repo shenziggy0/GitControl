@@ -34,6 +34,11 @@ export function updateTerminalAppearance() {
   }
 }
 
+export function hasRunningTerminal(projectId) {
+  const entry = sessions.get(projectId);
+  return Boolean(entry && !entry.exited);
+}
+
 export async function showTerminal(projectId, enabled, container, report, canFocus, options={}) {
   for (const [id, item] of sessions) {
     if (item.element.parentElement === container) item.element.hidden = id !== projectId || !enabled;
@@ -63,10 +68,10 @@ export async function showTerminal(projectId, enabled, container, report, canFoc
     if (sessions.get(projectId) !== entry) return;
     if (event.kind === 'output') {
       term.write(Uint8Array.from(atob(event.data), c => c.charCodeAt(0)));
-    } else if (options.onExit) {
-      options.onExit(event.exit);
     } else {
-      term.writeln('\r\n[终端已退出 · '+(event.exit ?? '未知状态')+'，关闭后可重新打开]');
+      entry.exited = true;
+      if (options.onExit) options.onExit(event.exit);
+      else term.writeln('\r\n[终端已退出 · '+(event.exit ?? '未知状态')+'，关闭后可重新打开]');
     }
   };
   try {

@@ -13,14 +13,15 @@ const guides = {
     '选择本地 Git 仓库即可查看提交时间线。选择普通父目录则会进入多仓巡检。'
   ]},
   history: { title:'追踪提交历史', steps:[
-    '打开一个本地 Git 仓库，在「提交时间线」选择要查看的分支。',
-    '点击提交记录或版本标签，查看作者、父提交和变更文件。',
-    '点击文件名查看逐行差异。按 ⌘P 可按提交说明、分支名或短哈希搜索。'
+    '在「提交时间线」选择要浏览的分支。要给记录列表留出更多空间，可以收起「提交活动」。',
+    '按 Tab 进入记录列表，上下方向键选择记录，回车进入详情。有引用时，右方向键可查看分支和标签。',
+    '点击文件名查看逐行差异。按 ⌘P 可按项目名、目录、提交说明、分支名或短哈希搜索。'
   ]},
   review: { title:'审阅工作区改动', steps:[
     '打开仓库后，进入「工作区改动」，按已暂存、未暂存或未跟踪查看文件。',
-    '点击文件名对照修改前后的内容，勾选准备放进这次提交的改动。',
-    '写下中文提交说明，再点击「提交所选改动」。'
+    '点击文件名阅读差异。键盘可用上下方向键逐行阅读、左右选择旧版或新版，回车查看来源，Tab 离开。',
+    '勾选要提交的改动。展开「已选」核对完整清单，可直接移出被筛选隐藏的改动。',
+    '写下中文说明并核对目标分支。点击「提交所选改动」，或在说明框中按 ⌘Enter 提交。'
   ]},
   portfolio: { title:'巡检多个仓库', steps:[
     '点击「打开文件夹」，选择包含多个 Git 仓库的父目录。',
@@ -30,6 +31,10 @@ const guides = {
   branches: { title:'核对分支与远端', steps:[
     '打开本地 Git 仓库，进入「分支与远端」。',
     '查看本地和远端分支指向的提交，点击提交号可在时间线中定位。'
+  ]},
+  sync: { title:'核对待推送提交', steps:[
+    '点顶栏的推送状态，或在「仓库菜单」打开「推送预览」。',
+    '核对检出的分支、目标远端和提交列表后，再确认推送。'
   ]},
   snapshots: { title:'使用工作树快照', steps:[
     '打开仓库后进入「工作树快照」，点击「记住现在」保存工作树。',
@@ -46,13 +51,27 @@ const guides = {
 };
 
 export const library = {
-  folderArtwork, gitCommands, guideKey:'open',
+  folderArtwork, gitCommands, guideKey:'open', choosingFolder:false,
+  guideTopics:Object.entries(guides).map(([key, guide])=>({key, title:guide.title})),
   get currentGuide(){ return guides[this.guideKey]; },
   get atLibrary(){ return this.s.mode==='library' || (!this.project && !this.loadingProjects); },
+  get workflowBusy(){ return this.choosingFolder || this.loadingProjects || (!!this.project && !this.s.repo && !this.s.error); },
   openGuide(key){
     this.menu=false;
     this.guideKey=key;
     this.$refs.guideDialog.showModal();
+  },
+  openWorkspaceGuide(){
+    const {mode, tool, repo} = this.s;
+    let topic = 'open';
+    if (!this.atLibrary && this.project) {
+      if (mode === 'tools') topic = tool;
+      else if (repo?.kind === 'folder') topic = 'portfolio';
+      else if (this.active) topic = mode;
+    }
+    // Closing the dialog should return to a visible trigger after the menu closes.
+    this.$refs.more.focus();
+    this.openGuide(guides[topic] ? topic : 'open');
   },
   async copyCommand(command){
     try {
@@ -64,8 +83,12 @@ export const library = {
     this.menu=false;
     if (view==='library' && this.atLibrary) return;
     const requiresProject = view === 'terminal' || view === 'chat';
-    const available = requiresProject ? !!this.project : this.active;
+    const available = view==='portfolio' ? this.s.repo?.kind==='folder' :
+      requiresProject ? !!this.project : this.active;
     if (view !== 'library' && !available) {
+      if (['history','review','portfolio'].includes(view)) {
+        return this.addProject(view);
+      }
       this.openGuide(view);
       return;
     }
@@ -77,6 +100,7 @@ export const library = {
         this.s.mode='library';
       } else if (view==='history') this.openTimeline();
       else if (view==='review') this.openReview();
+      else if (view==='portfolio') this.s.mode='history';
       else if (view==='snapshots') this.showSnapshots();
       else if (view==='chat') return this.openChat();
       else this.openTool(view);

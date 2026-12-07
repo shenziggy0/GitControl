@@ -52,18 +52,52 @@ export function reviewDiffRows(patch, layout) {
     }
     pairChanges();
   }
+  const first = rows.find(row => row.left || row.right);
+  if (first) first.firstLine = true;
   return rows;
+}
+
+export function conflictPatchFormat(patch, group) {
+  if (group !== 'conflict' || !patch || patch.lines.length) return '';
+  if (patch.kind === 'binary') return '二进制冲突';
+  return /^diff --(?:cc|combined) /m.test(patch.raw) ? '原始合并补丁' : '冲突信息';
+}
+
+// A split row can have a line on only one side. Skip hunk headings and keep
+// the current side when possible while walking in either direction.
+function hasDiffSide(row, side) {
+  return row && (row[side] != null || row[side === 'left' ? 'old' : 'new'] != null);
+}
+
+export function nextDiffCell(rows, index, side, key) {
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const nextSide = key === 'ArrowLeft' ? 'left' : 'right';
+    return hasDiffSide(rows[index], nextSide) ? {index, side:nextSide} : null;
+  }
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return null;
+  const step = key === 'ArrowUp' ? -1 : 1;
+  for (let next = index + step; next >= 0 && next < rows.length; next += step) {
+    const row = rows[next];
+    if (hasDiffSide(row, side)) return {index:next, side};
+    const other = side === 'left' ? 'right' : 'left';
+    if (hasDiffSide(row, other)) return {index:next, side:other};
+  }
+  return null;
 }
 
 export function reviewSession() {
   return { review: {
-    detail: null, query: '', layout: 'unified', compactPane: 'list', desktopPane: 'both',
+    detail: null, query: '', selectionOpen: false, layout: 'unified', compactPane: 'list', desktopPane: 'both',
     width: 275, listScroll: 0, patchScroll: 0, patchLeft: 0
   } };
 }
 
 const sameFile = (a, b) => !!a && !!b && a.path === b.path && a.group === b.group;
 const groupTitles = { staged: '已暂存', unstaged: '未暂存', untracked: '未跟踪', conflict: '冲突' };
+
+function matchesReviewQuery(file, query) {
+  return !query || (file.path + ' ' + (file.old || '')).toLocaleLowerCase().includes(query);
+}
 
 export function review() {
   let renderedState = null;
@@ -73,15 +107,47 @@ export function review() {
       const query = this.s.review.query.trim().toLocaleLowerCase();
       return this.changeGroups.map(group => ({
         ...group,
-        files: group.files.filter(file => (file.path + ' ' + (file.old || '')).toLocaleLowerCase().includes(query))
+        files: group.files.filter(file => matchesReviewQuery(file, query))
       })).filter(group => group.files.length);
+    },
+    get reviewSelection() {
+      const query = this.s.review.query.trim().toLocaleLowerCase();
+      return this.s.selected.map(file => ({file, hidden: !matchesReviewQuery(file, query)}));
+    },
+    get reviewHiddenCount() {
+      return this.s.review.query.trim() ? this.reviewSelection.filter(item => item.hidden).length : 0;
+    },
+    removeReviewSelection(file, list) {
+      const state = this.s;
+      if (state.commitBusy || state.commitUncertain) return;
+      const index = state.selected.findIndex(change => sameFile(change, file));
+      if (index < 0) return;
+      state.selected.splice(index, 1);
+      if (!state.selected.length) state.review.selectionOpen = false;
+      this.$nextTick(() => {
+        if (this.s !== state || state.mode !== 'review') return;
+        const buttons = list.querySelectorAll('button');
+        (buttons[Math.min(index, buttons.length - 1)] || document.getElementById('review-message'))?.focus({preventScroll:true});
+      });
+    },
+    get reviewRecoveryMessage() {
+      const repo = this.s.repo;
+      if (repo?.files.some(file => file.group === 'conflict')) {
+        return '文件存在冲突，请在项目终端解决冲突' + (repo.operation_in_progress ? '并完成当前 Git 操作。' : '后再提交。');
+      }
+      return repo?.operation_in_progress ? '请在项目终端完成当前 Git 操作后再提交。' : '';
+    },
+    get reviewCommitTarget() {
+      const repo = this.s.repo;
+      if (repo?.branch) return '提交到 ' + repo.branch + (repo.head ? '' : '（首次提交）');
+      return repo?.head ? '分离 HEAD · ' + this.short(repo.head) : '';
     },
     get reviewBlocker() {
       const state = this.s;
       if (state.commitUncertain) return '请先核对上一次提交的结果。';
-      if (!state.selected.length) return '';
-      if (!state.repo?.branch) return '分离 HEAD，需在终端切换到分支后再提交。';
-      if (state.repo.files.some(file => file.group === 'conflict')) return '请先在终端解决冲突。';
+      if (this.reviewRecoveryMessage) return '';
+      if (state.repo?.head && !state.repo.branch) return '请在项目终端切换到分支后再提交。';
+      if (!state.selected.length || !state.repo) return '';
       const staged = new Set(state.repo.files.filter(file => file.group === 'staged').map(file => file.path));
       for (const file of state.selected) if (file.group === 'staged') staged.delete(file.path);
       const missingStaged = state.selected.some(file => file.group === 'unstaged' && staged.has(file.path));
@@ -89,8 +155,41 @@ export function review() {
       if (state.commitDraft.trim() && !/[\u3400-\u9fff]/.test(state.commitDraft)) return '提交说明需要包含中文。';
       return '';
     },
+    get canSubmitReview() {
+      const state = this.s;
+      return !!(state.repo?.branch && !state.commitBusy && !this.reviewRecoveryMessage &&
+        !this.reviewBlocker && state.selected.length && state.commitDraft.trim());
+    },
     get reviewRows() {
       return reviewDiffRows(this.s.review.detail?.patch, this.s.review.layout);
+    },
+    get reviewConflictFormat() {
+      const detail = this.s.review.detail;
+      return conflictPatchFormat(detail?.patch, detail?.file.group);
+    },
+    get reviewCanNavigateLines() {
+      const detail = this.s.review.detail;
+      return !!(detail?.patch?.lines.length && detail.file.group !== 'conflict' && this.s.review.layout !== 'raw');
+    },
+    diffCellTabIndex(detail, layout, index, side, initial) {
+      if (!detail || detail.file.group === 'conflict') return -1;
+      const cursor = detail.cursor;
+      if (cursor?.layout === layout) return cursor.index === index && cursor.side === side ? 0 : -1;
+      return initial ? 0 : -1;
+    },
+    focusDiffCell(event, detail, layout) {
+      const cell = event.target.closest('button[data-row][data-side]');
+      if (cell && !cell.disabled && detail) {
+        detail.cursor = {layout, index:Number(cell.dataset.row), side:cell.dataset.side};
+      }
+    },
+    diffLineKey(event, rows) {
+      const cell = event.target.closest('button[data-row][data-side]');
+      if (!cell || cell.disabled || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const next = nextDiffCell(rows, Number(cell.dataset.row), cell.dataset.side, event.key);
+      if (next) event.currentTarget.querySelector('[data-row="'+next.index+'"][data-side="'+next.side+'"]')?.focus();
     },
     reviewIsCurrent(file) { return sameFile(this.s.review.detail?.file, file); },
     reviewLabel(group) { return groupTitles[group] || ''; },

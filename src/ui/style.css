@@ -300,6 +300,7 @@ kbd, .escape { color: var(--secondary); font: 11px/1.5 var(--mono); border: 1px 
 .diff-row[data-kind=remove] { background: var(--red-well); color: var(--red); }
 .line-number { color: var(--secondary); font: inherit; text-align: right; border-right: 1px solid var(--line); min-height: 21px; padding-right: 3px; }
 .line-number:hover:enabled { color: var(--link); text-decoration: underline; }
+.readable-diff .line-number:focus-visible { background: var(--accent-soft); color: var(--link); outline: 2px solid var(--focus); outline-offset: -2px; }
 .raw-preview { padding: 8px; max-height: 65vh; }
 .line-origin { margin-top: 10px; padding: 8px; background: var(--subtle); border-radius: 8px; overflow-wrap: anywhere; }
 .line-origin p { margin-bottom: 5px; }

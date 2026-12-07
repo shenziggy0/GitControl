@@ -1,24 +1,26 @@
 <section class="gc-home" :hidden="!atLibrary" aria-labelledby="gc-home-title">
   <header class="gc-home-heading">
     <div><h1 id="gc-home-title" tabindex="-1">仓库总览</h1><p>在一个工作空间里管理本地 Git 项目。</p></div>
-    <button class="gc-outline-button" x-show="projects.length" @click="$refs.repoPicker.showModal()"><i data-lucide="settings-2"></i>管理仓库</button>
+    <button class="gc-outline-button" x-show="projects.length" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹</button>
   </header>
 
-  <div class="gc-intro">
+  <div class="gc-intro" x-show="!projects.length">
     <div class="gc-intro-copy">
-      <h2 x-text="projects.length?'打开本地仓库':'打开第一个仓库'"></h2>
+      <h2>打开第一个仓库</h2>
       <p>选择一个 Git 仓库，查看提交历史与文件改动。<br>也可以打开父目录，集中管理多个仓库。</p>
-      <button class="gc-open-folder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹<i data-lucide="arrow-right"></i></button>
+      <button class="gc-open-folder" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹<i data-lucide="arrow-right"></i></button>
     </div>
     <div class="gc-intro-art" aria-hidden="true"><img :src="folderArtwork" width="960" height="640" alt=""></div>
   </div>
 
   <section class="gc-home-projects" x-show="projects.length" aria-labelledby="gc-home-projects-title">
-    <div class="gc-section-title"><h2 id="gc-home-projects-title">我的项目</h2><span x-text="projects.length+' 个项目'"></span></div>
+    <div class="gc-section-title"><h2 id="gc-home-projects-title">我的项目 <small x-text="projects.length+' 个项目'"></small></h2>
+      <button class="gc-manage-projects" @click="$refs.repoPicker.showModal()"><i data-lucide="settings-2"></i>管理仓库</button>
+    </div>
     <div class="gc-project-grid">
-      <template x-for="item in projects" :key="item.id">
+      <template x-for="item in listedProjects" :key="item.id">
         <button class="gc-project-tile" @click="selectProject(item.id,false)" :title="item.path">
-          <i data-lucide="folder-git-2"></i><span><strong x-text="item.name"></strong><small x-text="item.path"></small></span><i data-lucide="chevron-right"></i>
+          <i data-lucide="folder-git-2"></i><span><strong x-text="item.name"></strong><small :class="{'gc-distinct-path':item.displayName!==item.name}" x-text="item.location"></small></span><i data-lucide="chevron-right"></i>
         </button>
       </template>
     </div>
@@ -27,15 +29,15 @@
   <section aria-labelledby="gc-workflows-title">
     <div class="gc-section-title"><h2 id="gc-workflows-title">常用工作流</h2></div>
     <div class="gc-workflows">
-      <button @click="openGuide('history')" class="gc-workflow gc-history-guide">
+      <button @click="navigateTo('history')" :disabled="workflowBusy" class="gc-workflow gc-history-guide">
         <span class="gc-workflow-art" aria-hidden="true"><i data-lucide="git-graph"></i></span>
         <strong>追踪提交历史</strong><span>沿分支和标签，找到每一次修改。</span><i class="gc-guide-arrow" data-lucide="arrow-up-right"></i>
       </button>
-      <button @click="openGuide('review')" class="gc-workflow gc-review-guide">
+      <button @click="navigateTo('review')" :disabled="workflowBusy" class="gc-workflow gc-review-guide">
         <span class="gc-workflow-art" aria-hidden="true"><i data-lucide="file-diff"></i></span>
         <strong>审阅工作区改动</strong><span>逐行对照差异，选择要提交的文件。</span><i class="gc-guide-arrow" data-lucide="arrow-up-right"></i>
       </button>
-      <button @click="openGuide('portfolio')" class="gc-workflow gc-portfolio-guide">
+      <button @click="navigateTo('portfolio')" :disabled="workflowBusy" class="gc-workflow gc-portfolio-guide">
         <span class="gc-workflow-art" aria-hidden="true"><i data-lucide="layers"></i></span>
         <strong>巡检多个仓库</strong><span>在父目录里汇总改动与待推送提交。</span><i class="gc-guide-arrow" data-lucide="arrow-up-right"></i>
       </button>

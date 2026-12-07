@@ -4,6 +4,39 @@ use super::{
 };
 use std::{fs, path::Path, process::Command};
 
+#[test]
+fn removing_and_restoring_repositories_keeps_their_identity_and_order() {
+    let root = tempfile::tempdir().unwrap();
+    let mut settings: workspace::Settings =
+        serde_json::from_str(r#"{"projects":[],"selected":null}"#).unwrap();
+    let mut projects = Vec::new();
+    for name in ["first", "second", "third"] {
+        let path = root.path().join(name);
+        fs::create_dir(&path).unwrap();
+        run(&path, &["init", "-q"]);
+        projects.push(settings.register(path));
+    }
+    settings.selected = Some(projects[1].id.clone());
+    settings.remove(&projects[1].id).unwrap();
+    assert_eq!(settings.selected.as_ref(), Some(&projects[0].id));
+    settings.remove(&projects[0].id).unwrap();
+    assert_eq!(settings.selected.as_ref(), Some(&projects[2].id));
+    settings.restore(&projects[0].id).unwrap();
+    settings.restore(&projects[1].id).unwrap();
+    assert_eq!(
+        settings.projects.iter().map(|p| &p.id).collect::<Vec<_>>(),
+        projects.iter().map(|p| &p.id).collect::<Vec<_>>()
+    );
+    assert_eq!(settings.selected.as_ref(), Some(&projects[2].id));
+    settings.remove(&projects[1].id).unwrap();
+    let saved = serde_json::to_string(&settings).unwrap();
+    assert!(!saved.contains(&projects[1].id));
+    let reopened = settings.register(projects[1].path.clone());
+    assert_eq!(reopened.id, projects[1].id);
+    assert!(settings.restore(&projects[1].id).is_err());
+    assert_eq!(settings.projects.len(), 3);
+}
+
 fn run(path: &Path, argv: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(path)
@@ -35,6 +68,52 @@ fn repository(path: &Path) -> Project {
         path: path.to_path_buf(),
         name: "实际仓库".into(),
     }
+}
+
+#[test]
+fn workflow_folder_choices_validate_real_paths_before_registering() {
+    use workspace::ProjectKind::{Folder, Git};
+    let parent = tempfile::tempdir().unwrap();
+    let folder = parent.path().canonicalize().unwrap();
+    let repo = folder.join("仓库");
+    fs::create_dir(&repo).unwrap();
+    repository(&repo);
+    let nested = repo.join("文档");
+    fs::create_dir(&nested).unwrap();
+    assert_eq!(workspace::workflow_path(&nested, Some(Git)).unwrap(), repo);
+    assert_eq!(
+        workspace::workflow_path(&folder, Some(Folder)).unwrap(),
+        folder
+    );
+    assert!(workspace::workflow_path(&repo, Some(Folder)).is_err());
+    assert!(workspace::workflow_path(&folder, Some(Git)).is_err());
+    assert_eq!(workspace::project(&nested).unwrap(), repo);
+}
+
+#[test]
+fn staged_merge_resolution_still_requires_finishing_the_git_operation() {
+    let root = tempfile::tempdir().unwrap();
+    let project = repository(root.path());
+    let path = &project.path;
+    run(path, &["checkout", "-b", "topic"]);
+    fs::write(path.join("first"), "主题分支\n").unwrap();
+    run(path, &["commit", "-am", "编辑主题分支"]);
+    run(path, &["checkout", "main"]);
+    fs::write(path.join("first"), "主分支\n").unwrap();
+    run(path, &["commit", "-am", "编辑主分支"]);
+    let merge = Command::new("git")
+        .current_dir(path)
+        .args(["merge", "topic"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    let state = || serde_json::to_value(git::status(&project).unwrap()).unwrap();
+    assert_eq!(state()["operation_in_progress"], true);
+    fs::write(path.join("first"), "合并后的内容\n").unwrap();
+    run(path, &["add", "first"]);
+    assert_eq!(state()["operation_in_progress"], true);
+    run(path, &["commit", "-m", "完成冲突合并"]);
+    assert_eq!(state()["operation_in_progress"], false);
 }
 
 #[test]
@@ -233,6 +312,86 @@ fn partial_commit_preserves_index_and_worktree() {
 }
 
 #[test]
+fn selected_rename_commits_edits_to_its_destination() {
+    check_selected_rename(false);
+}
+
+#[test]
+fn selected_rename_leaves_a_reused_source_path_untracked() {
+    check_selected_rename(true);
+}
+
+fn check_selected_rename(reuse_source: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path();
+    let project = repository(path);
+    run(path, &["mv", "first", "renamed"]);
+    fs::write(path.join("renamed"), "改名后继续编辑\n").unwrap();
+    if reuse_source {
+        fs::write(path.join("first"), "未选的新文件\n").unwrap();
+    }
+    let status = git::status(&project).unwrap();
+    let chosen: Vec<_> = status
+        .files
+        .iter()
+        .filter(|f| f.path == "renamed")
+        .cloned()
+        .collect();
+    assert_eq!(chosen.len(), 2);
+    git::commit(&project, &status, &chosen, "提交重命名及后续编辑").unwrap();
+    let staged = chosen.iter().find(|f| f.group == "staged").unwrap();
+    let unstaged = chosen.iter().find(|f| f.group == "unstaged").unwrap();
+    assert_eq!(staged.old.as_deref(), Some("first"));
+    assert!(unstaged.old.is_none());
+    assert_eq!(
+        run(path, &["ls-tree", "--name-only", "HEAD"]),
+        "renamed\nsecond"
+    );
+    assert_eq!(run(path, &["show", "HEAD:renamed"]), "改名后继续编辑");
+    assert_eq!(run(path, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(
+        fs::read_to_string(path.join("renamed")).unwrap(),
+        "改名后继续编辑\n"
+    );
+    if reuse_source {
+        assert_eq!(run(path, &["status", "--porcelain"]), "?? first");
+        assert_eq!(
+            fs::read_to_string(path.join("first")).unwrap(),
+            "未选的新文件\n"
+        );
+    } else {
+        assert_eq!(run(path, &["status", "--porcelain"]), "");
+        assert!(!path.join("first").exists());
+    }
+}
+
+#[test]
+fn selected_copy_leaves_its_sources_staged_edit_out_of_the_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path();
+    let project = repository(path);
+    run(path, &["config", "status.renames", "copies"]);
+    fs::copy(path.join("first"), path.join("copied")).unwrap();
+    fs::write(path.join("first"), "另外暂存的原文件改动\n").unwrap();
+    run(path, &["add", "copied", "first"]);
+    let status = git::status(&project).unwrap();
+    let copied = status.files.iter().find(|f| f.path == "copied").unwrap();
+    assert_eq!(copied.code, "C");
+    assert_eq!(copied.old.as_deref(), Some("first"));
+    git::commit(
+        &project,
+        &status,
+        std::slice::from_ref(copied),
+        "只提交复制的文件",
+    )
+    .unwrap();
+    assert_eq!(run(path, &["show", "HEAD:copied"]), "原始");
+    assert_eq!(run(path, &["show", "HEAD:first"]), "原始");
+    assert_eq!(run(path, &["diff", "--cached", "--name-only"]), "first");
+    assert_eq!(run(path, &["show", ":first"]), "另外暂存的原文件改动");
+}
+
+#[test]
 fn remote_ref_is_verified_and_fetched_without_changing_local_refs() {
     let directory = tempfile::tempdir().unwrap();
     let clone = directory.path().join("clone");
@@ -375,6 +534,23 @@ fn rfc0006_push_uses_the_previewed_target_and_rejects_a_stale_preview() {
     run(&path, &["commit", "-am", "更新第一份改动"]);
     let preview = git::sync_preview(&project, true).unwrap();
     assert_eq!(preview.commits.len(), 1);
+    let target = git::status(&project).unwrap().upstream_urls.unwrap();
+    assert_eq!(target.fetch_id.as_ref(), Some(&preview.target_id));
+    assert_eq!(target.push_id.as_ref(), Some(&preview.target_id));
+    let mut previews = super::workbench::PushPreviews::default();
+    previews.begin(&project.id, "old");
+    previews.invalidate(&project.id);
+    previews.begin(&project.id, "new");
+    previews
+        .publish(&project.id, "new", preview.clone())
+        .unwrap();
+    assert!(previews
+        .publish(&project.id, "old", preview.clone())
+        .is_err());
+    assert!(previews.take("other-project", "new").is_err());
+    assert!(previews.take(&project.id, "old").is_err());
+    let preview = previews.take(&project.id, "new").unwrap();
+    assert!(previews.take(&project.id, "new").is_err());
     let head = run(&path, &["rev-parse", "HEAD"]);
     assert_eq!(git::push_preview(&project, &preview).unwrap(), head);
     assert_eq!(run(&remote, &["rev-parse", "main"]), head);
@@ -444,10 +620,29 @@ fn rfc0006_pushurl_is_not_rewritten_again_when_pushing() {
     fs::write(path.join("first"), "只去接收端\n").unwrap();
     run(&path, &["commit", "-am", "检查实际推送地址"]);
     let preview = git::sync_preview(&project, true).unwrap();
+    let target = git::status(&project).unwrap().upstream_urls.unwrap();
+    assert_ne!(target.fetch_id, target.push_id);
+    assert_eq!(target.push_id.as_ref(), Some(&preview.target_id));
     let head = run(&path, &["rev-parse", "HEAD"]);
     assert_eq!(git::push_preview(&project, &preview).unwrap(), head);
     assert_eq!(run(&receive, &["rev-parse", "main"]), head);
     assert_eq!(run(&other, &["rev-parse", "main"]), original);
+    run(
+        &path,
+        &[
+            "config",
+            "--add",
+            "remote.origin.pushurl",
+            other.to_str().unwrap(),
+        ],
+    );
+    assert!(git::status(&project)
+        .unwrap()
+        .upstream_urls
+        .unwrap()
+        .push_id
+        .is_none());
+    assert!(git::sync_preview(&project, true).is_err());
 }
 
 #[test]

@@ -9,13 +9,20 @@
   <p class="authorline" x-show="DIFF_DETAIL?.patch?.truncated">仅显示部分内容</p>
   <template x-if="DIFF_DETAIL?.patch">
     <div class="preview-stack">
-      <pre class="patch raw-preview" x-show="DIFF_DETAIL.raw || !DIFF_DETAIL.patch.lines.length" x-text="DIFF_DETAIL.patch.raw||'没有可显示的文本差异。'"></pre>
-      <div class="patch readable-diff" x-show="!DIFF_DETAIL.raw && DIFF_DETAIL.patch.lines.length">
+      <pre class="patch raw-preview" tabindex="0" role="region" aria-label="原始补丁" x-show="DIFF_DETAIL.raw || !DIFF_DETAIL.patch.lines.length" x-text="DIFF_DETAIL.patch.raw||'没有可显示的文本差异。'"></pre>
+      <div class="patch readable-diff" role="group" aria-label="提交文件差异" aria-describedby="history-diff-keys"
+        x-show="!DIFF_DETAIL.raw && DIFF_DETAIL.patch.lines.length" :tabindex="DIFF_DETAIL.file.group==='conflict'?0:-1"
+        @focusin="focusDiffCell($event,DIFF_DETAIL,'unified')" @keydown="diffLineKey($event,DIFF_DETAIL.patch.lines)">
+        <span class="tl-sr" id="history-diff-keys">上下键选择行，左右键选择旧版或新版，回车查看来源。</span>
         <template x-for="(line,index) in DIFF_DETAIL.patch.lines" :key="index">
           <div class="diff-row" :data-kind="line.kind">
-            <button class="line-number" :disabled="line.old==null||DIFF_DETAIL?.file.group==='conflict'" :aria-hidden="line.old==null" :aria-label="line.old==null?null:'查看旧版第 '+line.old+' 行的来源'" @click="lookupLine(DIFF_DETAIL,line,true)" x-text="line.old??''"></button>
-            <button class="line-number" :disabled="line.new==null||DIFF_DETAIL?.file.group==='conflict'" :aria-hidden="line.new==null" :aria-label="line.new==null?null:'查看新版第 '+line.new+' 行的来源'" @click="lookupLine(DIFF_DETAIL,line,false)" x-text="line.new??''"></button>
-            <code x-text="line.text||' '"></code>
+            <button type="button" class="line-number" :data-row="index" data-side="left" :aria-describedby="'history-diff-source-'+index"
+              :tabindex="diffCellTabIndex(DIFF_DETAIL,'unified',index,'left',index===0 && line.old!=null && line.new==null)"
+              :disabled="line.old==null||DIFF_DETAIL.file.group==='conflict'" :aria-hidden="line.old==null" :aria-label="line.old==null?null:'查看旧版第 '+line.old+' 行的来源'" @click="lookupLine(DIFF_DETAIL,line,true)" x-text="line.old??''"></button>
+            <button type="button" class="line-number" :data-row="index" data-side="right" :aria-describedby="'history-diff-source-'+index"
+              :tabindex="diffCellTabIndex(DIFF_DETAIL,'unified',index,'right',index===0 && line.new!=null)"
+              :disabled="line.new==null||DIFF_DETAIL.file.group==='conflict'" :aria-hidden="line.new==null" :aria-label="line.new==null?null:'查看新版第 '+line.new+' 行的来源'" @click="lookupLine(DIFF_DETAIL,line,false)" x-text="line.new??''"></button>
+            <code :id="'history-diff-source-'+index" x-text="line.text||' '"></code>
           </div>
         </template>
       </div>

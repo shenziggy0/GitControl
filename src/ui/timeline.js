@@ -135,6 +135,10 @@ export function timeline(compactLayout, pageSize = 60) {
   const activityCache = new WeakMap();
   let drag = null;
   let focusRequest = 0;
+  const activityKey = 'gitcontrol.timeline.activityCollapsed';
+  let activityCollapsed = false;
+  try { activityCollapsed = localStorage.getItem(activityKey) === 'true'; }
+  catch { /* The chart stays expanded when preferences are unavailable. */ }
 
   function changePanels(view, update) {
     const session = view.s;
@@ -178,6 +182,12 @@ export function timeline(compactLayout, pageSize = 60) {
   }
 
   return {
+    activityCollapsed,
+    toggleActivityChart() {
+      this.activityCollapsed = !this.activityCollapsed;
+      try { localStorage.setItem(activityKey, String(this.activityCollapsed)); }
+      catch { /* Keep the choice for the current window. */ }
+    },
     get historyTip() {
       if (this.s.scope === 'head') return this.s.repo?.head;
       if (this.s.scope === 'all') return null;
@@ -371,12 +381,18 @@ export function timeline(compactLayout, pageSize = 60) {
       this.s.timeline.parents = []; this.s.timeline.message = '';
       this.timelineSelect(this.timelineVisible[page*pageSize], false);
     },
-    timelinePick(commit) {
+    timelinePick(commit, keyboardFocus) {
       const tl = this.s.timeline;
       tl.parents = []; tl.message = ''; beginTimelineNavigation(tl);
+      if (keyboardFocus === 'record') {
+        this.timelineSelect(commit, false);
+        this.applyTimelinePosition(null, commit.sha);
+        return;
+      }
       const pick = () => {
         if (tl.hidden === 'inspector') tl.hidden = '';
         this.timelineSelect(commit, true);
+        if (keyboardFocus === 'details' && !compactLayout.matches) this.applyTimelinePosition(null, 'details');
       };
       if (tl.hidden === 'inspector' || (compactLayout.matches && !tl.compactDetail)) return changePanels(this, pick);
       pick();

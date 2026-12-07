@@ -11,6 +11,7 @@ import {
 import template from './workspace.html?raw';
 import libraryTemplate from './library.html?raw';
 import { library } from './library.js';
+import { projectLocations, projectSearchHits } from './project-locations.js';
 import { registerRollingNumbers } from './workspace-transitions.js';
 import timelineTemplate from './timeline.html?raw';
 import reviewTemplate from './review.html?raw';
@@ -22,7 +23,7 @@ import diffTemplate from './diff-panel.html?raw';
 import { workbench, workbenchSession } from './workbench.js';
 import { mountGraph } from './graph.js';
 import { renderAgentMarkdown } from './markdown.js';
-import { showTerminal, closeTerminal, updateTerminalAppearance } from './terminal.js';
+import { showTerminal, closeTerminal, hasRunningTerminal, updateTerminalAppearance } from './terminal.js';
 
 const agentLoginTerminal = 'antigravity-login';
 import './style.css';
@@ -47,7 +48,7 @@ const groups = [
 function session() {
   return {
     mode:'history', tool:null, toolOrigin:'history', chatCommit:null, term:false, messages:[], draft:'', running:null, selected:[],
-    repo:null, discovery:null, remotes:{}, counts:{}, error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, dirty:false, remoteDirty:false,
+    repo:null, discovery:null, remotes:{}, counts:{}, error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, remoteGeneration:0, dirty:false, remoteDirty:false,
     all:[], revision:0, graphBusy:false, historyKey:null,
     scope:'all', page:0, focusSha:null, focusSerial:0,
     ...workbenchSession(), ...timelineSession(), ...reviewSession(), ...portfolioSession()
@@ -58,7 +59,8 @@ function session() {
 // Use that change to request fresh server data for the cloud labels.
 function remoteStateChanged(previous, current) {
   if (previous?.kind!=='git') return true;
-  return current.remotes.length!==previous.remotes.length ||
+  return current.upstream_urls?.push_id!==previous.upstream_urls?.push_id ||
+    current.remotes.length!==previous.remotes.length ||
     current.remotes.some((name,i)=>name!==previous.remotes[i]) ||
     current.tracking.length!==previous.tracking.length ||
     current.tracking.some(({name,oid},i)=>name!==previous.tracking[i].name || oid!==previous.tracking[i].oid);
@@ -85,16 +87,22 @@ function branchPairs(s) {
 Alpine.data('workspace',()=>Object.defineProperties({
   desktopApp:isTauri(), darkAppearance:false, projects:[], sessions:{}, projectId:null, empty:session(), menu:false,
   palette:false, query:'', notice:'', appearance:'system', selectedSearchKey:null, loadingProjects:isTauri(),
+  removalTarget:null, removalHistory:[], removalBusy:false, removalError:'',
   agentOptions:[], selectedAgent:'', scanningAgents:false, switchingAgent:false, lastAgentScan:0,
   agentLoginError:'', agentTerminalMode:false,
   renderAgentMarkdown,
   selectionVersion:0, openingChild:false,
   get project(){return this.projects.find(p=>p.id===this.projectId)},
+  get listedProjects(){return projectLocations(this.projects);},
+  get selectedProjectLabel(){return this.listedProjects.find(p=>p.id===this.projectId)?.displayName || '仓库总览';},
   get selectedAgentOption(){return this.agentOptions.find(option=>option.kind===this.selectedAgent);},
   get s(){return this.sessions[this.projectId]||this.empty},
   get scopeLabel(){
-    if (this.s.scope==='head') return this.s.repo?.head ? 'HEAD · '+this.short(this.s.repo.head) : 'HEAD';
-    return this.s.scope==='all' ? '所有分支' : this.s.scope.slice(this.s.scope.indexOf('/')+1);
+    const scope=this.s.scope;
+    let label=scope.slice(scope.indexOf('/')+1);
+    if (scope==='head') label=this.s.repo?.head ? 'HEAD · '+this.short(this.s.repo.head) : 'HEAD';
+    if (scope==='all') label='所有分支';
+    return this.browsingOtherScope ? '浏览 '+label : label;
   },
   get toolTitle(){return {branches:'分支与远端位置',snapshots:'工作树快照',chat:'Agent 问答',sync:'同步预览'}[this.s.tool]||'';},
   get cloudStatus(){
@@ -105,15 +113,18 @@ Alpine.data('workspace',()=>Object.defineProperties({
   },
   get active(){return this.s.repo?.kind==='git'&&!this.s.error},
   get projectGroups(){
-    const projectsByPath=new Map(this.projects.map(project=>[project.path,project]));
+    const projects=this.listedProjects;
+    const projectsByPath=new Map(projects.map(project=>[project.path,project]));
     const owners=new Map();
-    for (const parent of this.projects) {
+    for (const parent of projects) {
       const scan=this.sessions[parent.id]?.discovery?.result;
       for (const candidate of scan?.repositories||[]) {
         const path=parent.path.replace(/\/$/,'')+'/'+candidate.relativePath;
         const currentOwner=owners.get(path);
         if (!currentOwner||parent.path.length>currentOwner.parent.path.length) {
-          owners.set(path,{parent,candidate,project:projectsByPath.get(path),path});
+          const project=projectsByPath.get(path);
+          const label=project && project.displayName!==project.name ? project.displayName : candidate.relativePath;
+          owners.set(path,{parent,candidate,project,path,label});
         }
       }
     }
@@ -123,7 +134,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
       if (!childrenByParent.has(id)) childrenByParent.set(id,[]);
       childrenByParent.get(id).push(child);
     }
-    return this.projects.filter(project=>!owners.has(project.path)).map(project=>({
+    return projects.filter(project=>!owners.has(project.path)).map(project=>({
       project,
       children:(childrenByParent.get(project.id)||[]).sort((a,b)=>a.candidate.relativePath.localeCompare(b.candidate.relativePath)),
       discovered:this.sessions[project.id]?.discovery?.result?.repositories.length
@@ -144,13 +155,11 @@ Alpine.data('workspace',()=>Object.defineProperties({
   get matches(){
     if (!this.palette) return [];
     const q=this.query.trim().toLowerCase();
-    const hits=[];
+    const hits=projectSearchHits(this.listedProjects,q);
+    if (hits.length===12) return hits;
     function include(hit){
       if ((hit.kind+' '+hit.label).toLowerCase().includes(q) || hit.commit?.sha.startsWith(q)) hits.push(hit);
       return hits.length===12;
-    }
-    for (const project of this.projects) {
-      if (include({key:'project/'+project.id,label:project.name,kind:'项目',project:project.id})) return hits;
     }
     if (this.searchScope==='all') return hits.concat(this.crossHits).slice(0,12);
     for (const ref of this.refs) {
@@ -255,16 +264,24 @@ Alpine.data('workspace',()=>Object.defineProperties({
     if (r.error) return r.name+' · '+r.error+(last?' · 上次成功'+last:'');
     return r.name+(r.history_error?' · '+r.history_error:' · 已核对')+last;
   },
-  async addProject(){
-    if (!isTauri()) {this.openGuide('open');return;}
+  async addProject(workflow=null){
+    if (!isTauri()) {this.openGuide(workflow||'open');return;}
+    if (this.choosingFolder) return;
+    this.choosingFolder=true;
     try {
-      const p=await invoke('project_open');
+      const kind=workflow ? (workflow==='portfolio'?'folder':'git') : null;
+      const p=await invoke('project_open',{kind});
       if(!p)return;
       this.rememberProject(p);
       await this.selectProject(p.id);
+      if (workflow && this.projectId===p.id && this.s.repo?.kind===kind && !this.s.error) {
+        await this.navigateTo(workflow);
+      }
     }catch(error){this.report(error);}
+    finally{this.choosingFolder=false;}
   },
   rememberProject(project){
+    this.removalHistory=this.removalHistory.filter(item=>item.id!==project.id);
     if (!this.projects.some(item=>item.id===project.id)) this.projects.push(project);
   },
   async selectProject(id,focusTerminal=true){
@@ -325,18 +342,71 @@ Alpine.data('workspace',()=>Object.defineProperties({
       this.openingChild=false;
     }
   },
-  async removeProject(id){
+  removalBlocker(id){
+    const state=this.sessions[id];
+    if (state?.commitBusy) return '正在处理提交，请等待操作完成。';
+    if (state?.running) return 'Agent 任务正在运行，请等待完成或先停止任务。';
+    if (state?.sync?.busy) return '正在推送，请等待推送与核对完成。';
+    if (state?.sync?.pending) return '正在核对远端，请等待核对完成。';
+    if (state?.snapshots?.busy) return '正在处理工作树快照，请等待操作完成。';
+    return '';
+  },
+  removalEffects(id){
+    const state=this.sessions[id];
+    const effects=[];
+    if (state?.commitDraft) effects.push('丢弃未提交的说明');
+    if (state?.selected.length) effects.push('清除已勾选的 '+state.selected.length+' 组改动');
+    if (state?.commitUncertain) effects.push('关闭当前提交结果的核对界面');
+    if (state?.messages.length || state?.draft) effects.push('清除本项目的 Agent 对话和输入草稿');
+    if (state?.snapshotName) effects.push('清除未保存的快照名称');
+    if (hasRunningTerminal(id)) effects.push('结束项目终端及其中运行的命令');
+    return effects;
+  },
+  get lastRemoval(){return this.removalHistory.at(-1);},
+  async removeProject(id,confirmed=false){
+    const project=this.listedProjects.find(item=>item.id===id);
+    if (!project || this.removalBusy) return;
+    this.removalError='';
+    const effects=this.removalEffects(id);
+    if (this.removalBlocker(id) || (effects.length && !confirmed)) {
+      this.removalTarget=project;
+      if (!this.$refs.removeDialog.open) this.$refs.removeDialog.showModal();
+      return;
+    }
+    this.removalBusy=true;
     try{
+      await selectionQueue;
       const settings=await invoke('project_remove',{projectId:id});
       await closeTerminal(id).catch(()=>{});
       delete this.sessions[id];
       this.projects=settings.projects;
+      const wasCurrent=this.projectId===id;
+      this.removalHistory.push({id,name:project.displayName,wasCurrent,fallback:settings.selected,discarded:effects.length>0});
+      if (this.$refs.removeDialog.open) this.$refs.removeDialog.close();
       if(this.projectId===id){
         this.selectionVersion++;
         this.projectId=null;
-        if(settings.selected)await this.selectProject(settings.selected);
+        if(settings.selected)await this.selectProject(settings.selected,false);
       }
-    }catch(error){this.report(error);}
+      this.$nextTick(()=>{if(this.$refs.repoPicker.open)this.$refs.undoRemoval?.focus();});
+    }catch(error){this.removalError=String(error);}
+    finally{this.removalBusy=false;}
+  },
+  async undoProjectRemoval(){
+    const item=this.lastRemoval;
+    if (!item || this.removalBusy) return;
+    this.removalBusy=true;
+    this.removalError='';
+    try {
+      const settings=await invoke('project_restore',{projectId:item.id});
+      this.projects=settings.projects;
+      this.removalHistory.pop();
+      if (!this.projectId || (item.wasCurrent && this.projectId===item.fallback)) {
+        await this.selectProject(item.id,false);
+      }
+      this.$nextTick(()=>this.$refs.repoPicker.querySelector('[data-project-id="'+CSS.escape(item.id)+'"]')?.focus());
+    } catch(error){this.removalError=String(error);}
+    finally{this.removalBusy=false;}
   },
   refresh(id, network=false){
     const s=this.sessions[id];
@@ -370,7 +440,17 @@ Alpine.data('workspace',()=>Object.defineProperties({
     try{
       repository=await invoke('repo_status',{projectId:id});
       if (this.sessions[id]!==s) return;
-      if (repository.kind==='git' && remoteStateChanged(s.repo,repository)) network=true;
+      const upstream=repository.local.find(item=>item.name===repository.branch)?.remote;
+      const previousUpstream=s.repo?.local.find(item=>item.name===s.repo.branch)?.remote;
+      const upstreamChanged=upstream!==previousUpstream || s.repo?.upstream_urls?.fetch_id!==repository.upstream_urls?.fetch_id;
+      if (repository.kind==='git' && (upstreamChanged || remoteStateChanged(s.repo,repository))) network=true;
+      if (network || s.repo?.branch!==repository.branch || s.repo?.head!==repository.head) s.pushCheck=null;
+      if (upstreamChanged) {
+        // Two remote names can point to the same URL after a configuration change.
+        // Cached results and in-flight reads belong to the previous upstream context.
+        s.remoteGeneration++;
+        if (upstream) delete s.remotes[upstream];
+      }
       const sameVersion=!s.repo || (s.repo.branch===repository.branch && s.repo.head===repository.head);
       s.repo=repository;
       const selected=sameVersion ? s.selected.filter(old=>repository.files.some(f=>f.group===old.group&&f.path===old.path&&f.stamp===old.stamp)) : [];
@@ -397,14 +477,15 @@ Alpine.data('workspace',()=>Object.defineProperties({
       do {
         s.remoteDirty=false;
         const names=s.repo.remotes;
+        const generation=s.remoteGeneration;
         await Promise.allSettled(names.map(async name=>{
           s.remotes[name]={name,refs:[],...s.remotes[name],pending:true};
-          const stillConfigured=()=>this.sessions[id]===s&&s.repo?.remotes.includes(name);
+          const stillConfigured=()=>this.sessions[id]===s&&s.repo?.remotes.includes(name)&&s.remoteGeneration===generation;
           const events=new Channel();
           let finished=false;
           events.onmessage=remote=>{
             if (!finished&&stillConfigured()) {
-              s.remotes[name]=remote;
+              s.remotes[name]={...remote,pending:true};
               this.updateGraph(id);
             }
           };

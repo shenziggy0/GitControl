@@ -23,6 +23,9 @@ pub struct Settings {
     pub selected: Option<String>,
     #[serde(default)]
     pub agent_kind: Option<agent::Kind>,
+    // Undo is scoped to this open window. The saved project list stays removed on restart.
+    #[serde(skip)]
+    removed: Vec<(usize, Project)>,
 }
 
 fn schema_version() -> u32 {
@@ -36,6 +39,7 @@ impl Default for Settings {
             projects: Vec::new(),
             selected: None,
             agent_kind: None,
+            removed: Vec::new(),
         }
     }
 }
@@ -44,6 +48,9 @@ impl Settings {
     pub fn register(&mut self, path: PathBuf) -> Project {
         if let Some(project) = self.projects.iter().find(|p| p.path == path) {
             return project.clone();
+        }
+        if let Some(index) = self.removed.iter().position(|(_, p)| p.path == path) {
+            return self.reinsert(index);
         }
         let name = path
             .file_name()
@@ -58,14 +65,66 @@ impl Settings {
         self.projects.push(project.clone());
         project
     }
+
+    pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        let index = self
+            .projects
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or("项目已移除。")?;
+        self.removed.push((index, self.projects.remove(index)));
+        if self.selected.as_deref() == Some(id) {
+            self.selected = self.projects.first().map(|p| p.id.clone());
+        }
+        Ok(())
+    }
+
+    pub fn restore(&mut self, id: &str) -> Result<(), String> {
+        let index = self
+            .removed
+            .iter()
+            .position(|(_, p)| p.id == id)
+            .ok_or("该列表项已恢复或无法撤销。")?;
+        self.reinsert(index);
+        Ok(())
+    }
+
+    fn reinsert(&mut self, index: usize) -> Project {
+        let (slot, project) = self.removed.remove(index);
+        self.projects
+            .insert(slot.min(self.projects.len()), project.clone());
+        if self.selected.is_none() {
+            self.selected = Some(project.id.clone());
+        }
+        project
+    }
 }
 
 pub fn project(path: &Path) -> Result<PathBuf, String> {
+    workflow_path(path, None)
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectKind {
+    Git,
+    Folder,
+}
+
+pub fn workflow_path(path: &Path, kind: Option<ProjectKind>) -> Result<PathBuf, String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     if !path.is_dir() {
         return Err("请选择项目目录。".into());
     }
-    Ok(worktree_root(&path)?.unwrap_or(path))
+    match (kind, worktree_root(&path)?) {
+        (Some(ProjectKind::Git), None) => {
+            Err("这个目录不是 Git 工作树，请选择要打开的 Git 仓库。".into())
+        }
+        (Some(ProjectKind::Folder), Some(_)) => {
+            Err("请选择包含多个仓库的父目录。当前选择位于 Git 工作树内。".into())
+        }
+        (_, root) => Ok(root.unwrap_or(path)),
+    }
 }
 
 fn worktree_root(path: &Path) -> Result<Option<PathBuf>, String> {

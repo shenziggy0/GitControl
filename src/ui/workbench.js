@@ -2,14 +2,24 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 
 export function workbenchSession() {
   return {
-    commitDraft: '', commitError: '', commitBusy: false, commitRequest: null, lastCommit: null,
-    summaries: {}, sync: null,
+    commitDraft: '', commitError: '', commitBusy: false, commitUncertain: false, commitRequest: null, lastCommit: null,
+    summaries: {}, sync: null, pushCheck: null,
     snapshots: null, snapshotName: ''
   };
 }
 
 const repoKey = repository => repository.projectId || repository.parentProjectId + '/' + repository.relativePath;
 const syncLabels = { local: '仅本机', no_upstream: '未关联上游', unknown: '待核对' };
+
+function pushContext(repo) {
+  const branch = repo?.local.find(item => item.name === repo.branch);
+  return JSON.stringify([repo?.branch, repo?.head, branch?.remote, branch?.merge, repo?.upstream_urls?.push_id]);
+}
+
+function pushCount(count, timestamp) {
+  const checked = new Date(timestamp * 1000).toLocaleString('zh-CN');
+  return {label:'待推送 ' + count, hint:'已于 ' + checked + ' 核对推送目标，点击查看提交'};
+}
 
 async function limited(items, visit) {
   let next = 0;
@@ -31,15 +41,41 @@ export function workbench(compactLayout) {
       const count = this.selectedFileCount;
       return count + ' 个文件' + (count !== this.s.selected.length ? ' · ' + this.s.selected.length + ' 组改动' : '');
     },
-    get syncStatus() {
-      if (!this.s.repo?.remotes.length) return '这个仓库目前只保存在本机';
-      if (!this.current?.remote) return '当前分支尚未关联上游';
-      const remote = this.s.remotes[this.current.remote];
-      if (this.current.remote === '.') return '上游是本地分支';
-      if (remote?.error) return '远端核对失败 · 点击刷新重试';
-      if (this.current.gone) return '远端上游分支已不存在';
-      if (!this.current.counts) return '正在核对或缺少远端历史';
-      return '';
+    get browsingOtherScope() {
+      const {mode, scope, repo} = this.s;
+      if (mode !== 'history' || repo?.kind !== 'git') return false;
+      return scope !== (repo.branch ? 'local/' + repo.branch : 'head');
+    },
+    get pushBranchLabel() {
+      return this.browsingOtherScope ? this.s.repo.branch || '' : '';
+    },
+    get pushLabel() {
+      return [this.pushBranchLabel, this.pushStatus.label].filter(Boolean).join(' ');
+    },
+    get pushStatus() {
+      const state = this.s, repo = state.repo, branch = this.current;
+      if (repo?.head && !repo.branch) return {label:'分离 HEAD', hint:'切换到本地分支后可核对推送目标'};
+      if (!repo?.remotes.length) return {label:'仅本地', hint:'这个仓库尚未配置远端'};
+      if (!repo.head) return {label:'尚无提交', hint:'先创建本地提交'};
+      if (!branch?.remote || !branch.merge) return {label:'未关联上游', hint:'当前分支尚未关联远端分支'};
+      if (branch.remote === '.') return {label:'本地上游', hint:'上游是本地分支'};
+      const check = state.pushCheck;
+      if (check?.key === pushContext(repo)) {
+        if (check.pending) return {label:'核对中', hint:'正在核对实际推送目标'};
+        if (check.error) return {label:'核对失败', hint:check.error + '，点击重新核对'};
+        return pushCount(check.total, check.timestamp);
+      }
+      const urls = repo.upstream_urls;
+      const unknown = {label:'待核对', hint:'点击核对实际推送目标'};
+      if (!urls?.push_id || urls.push_id !== urls.fetch_id) return unknown;
+      const remote = state.remotes[branch.remote];
+      if (remote?.pending) return {label:'核对中', hint:'正在读取远端分支与历史'};
+      if (remote?.error) return {label:'核对失败', hint:remote.error + '，点击重新核对'};
+      if (!remote?.timestamp) return unknown;
+      if (branch.gone) return {label:'上游已删除', hint:'已核对远端，目标分支已不存在'};
+      if (branch.counts) return pushCount(branch.counts[0], remote.timestamp);
+      if (remote.history_error) return {label:'核对失败', hint:remote.history_error};
+      return unknown;
     },
     get childrenWithSummary() {
       const rows = this.s.discovery?.result?.repositories || [];
@@ -205,9 +241,24 @@ export function workbench(compactLayout) {
       if (state.sync?.busy) return;
       state.sync = { pushing, pending:true, busy:false, error:'', result:null };
       const view = state.sync;
+      const key = pushContext(state.repo);
+      if (pushing) state.pushCheck = {key, pending:true};
+      const check = state.pushCheck;
       this.$nextTick(() => { if (this.s === state) this.$refs.syncPanel?.scrollIntoView({block:'nearest'}); });
-      try { view.result = await invoke('repo_sync_preview', { projectId:id, pushing }); }
-      catch (error) { view.error = String(error); }
+      try {
+        view.result = await invoke('repo_sync_preview', { projectId:id, pushing });
+        if (pushing && state.pushCheck === check) {
+          const preview = view.result.preview;
+          const branch = state.repo?.local.find(item => item.name === state.repo.branch);
+          const matches = preview.targetId === state.repo?.upstream_urls?.push_id &&
+            preview.localOid === state.repo?.head && preview.branch === branch?.name &&
+            preview.remote === branch?.remote && preview.remoteRef === branch?.merge;
+          state.pushCheck = matches ? {key, total:preview.total, timestamp:preview.timestamp} : null;
+        }
+      } catch (error) {
+        view.error = String(error);
+        if (pushing && state.pushCheck === check) state.pushCheck = {key, error:view.error};
+      }
       finally { view.pending = false; }
     },
     async sendPush() {
@@ -216,11 +267,19 @@ export function workbench(compactLayout) {
       const view = state.sync;
       if (!view?.result?.preview.canPush || view.busy) return;
       view.busy = true;
+      const key = pushContext(state.repo);
+      state.pushCheck = {key, pending:true};
       try {
         const oid = await invoke('repo_push', { projectId:id, token:view.result.token });
         view.success = '已核对远端包含 ' + this.short(oid);
         await this.refresh(id, true);
-      } catch (error) { view.error = String(error); }
+        if (view.result.preview.targetId === state.repo?.upstream_urls?.push_id && oid === state.repo.head && key === pushContext(state.repo)) {
+          state.pushCheck = {key, total:0, timestamp:Math.floor(Date.now() / 1000)};
+        }
+      } catch (error) {
+        view.error = String(error);
+        state.pushCheck = {key, error:view.error};
+      }
       finally {
         view.result.preview.canPush = false;
         view.busy = false;
