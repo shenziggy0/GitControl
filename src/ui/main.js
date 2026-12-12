@@ -11,7 +11,8 @@ import {
 import template from './workspace.html?raw';
 import libraryTemplate from './library.html?raw';
 import { library } from './library.js';
-import { projectLocations, projectSearchHits } from './project-locations.js';
+import { projectLocations, workspaceSearchHits } from './project-locations.js';
+import { beginComparison, unchangedSelection, isChangeSelected } from './repository-state.js';
 import { registerRollingNumbers } from './workspace-transitions.js';
 import timelineTemplate from './timeline.html?raw';
 import reviewTemplate from './review.html?raw';
@@ -48,7 +49,7 @@ const groups = [
 function session() {
   return {
     mode:'history', tool:null, toolOrigin:'history', chatCommit:null, term:false, messages:[], draft:'', running:null, selected:[],
-    repo:null, discovery:null, remotes:{}, counts:{}, error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, remoteGeneration:0, dirty:false, remoteDirty:false,
+    repo:null, discovery:null, remotes:{}, counts:{}, comparisonKey:null, comparisonError:'', error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, remoteGeneration:0, dirty:false, remoteDirty:false,
     all:[], revision:0, graphBusy:false, historyKey:null,
     scope:'all', page:0, focusSha:null, focusSerial:0,
     ...workbenchSession(), ...timelineSession(), ...reviewSession(), ...portfolioSession()
@@ -152,24 +153,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     Object.values(this.s.remotes).some(r=>r.timestamp&&!r.error&&ref.name.startsWith(r.name+'/')&&!r.refs.some(x=>x.name===ref.name)))},
   get changeGroups(){return groups.map(group=>({...group,files:(this.s.repo?.files||[]).filter(f=>f.group===group.id)}))},
   get fileCount(){return new Set((this.s.repo?.files||[]).map(f=>f.path)).size},
-  get matches(){
-    if (!this.palette) return [];
-    const q=this.query.trim().toLowerCase();
-    const hits=projectSearchHits(this.listedProjects,q);
-    if (hits.length===12) return hits;
-    function include(hit){
-      if ((hit.kind+' '+hit.label).toLowerCase().includes(q) || hit.commit?.sha.startsWith(q)) hits.push(hit);
-      return hits.length===12;
-    }
-    if (this.searchScope==='all') return hits.concat(this.crossHits).slice(0,12);
-    for (const ref of this.refs) {
-      if (include({key:ref.kind+'/'+ref.name,label:ref.name,kind:ref.kind==='local'?'本地':'云端',ref})) return hits;
-    }
-    for (const commit of this.s.all) {
-      if (include({key:commit.sha,label:commit.subject,kind:this.short(commit.sha),commit})) break;
-    }
-    return hits;
-  },
+  get matches(){return this.palette ? workspaceSearchHits(this) : [];},
   get selectedSearchHit(){
     const hits=this.matches;
     return hits.find(hit=>hit.key===this.selectedSearchKey)??hits[0];
@@ -453,7 +437,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
       const sameVersion=!s.repo || (s.repo.branch===repository.branch && s.repo.head===repository.head);
       s.repo=repository;
-      const selected=sameVersion ? s.selected.filter(old=>repository.files.some(f=>f.group===old.group&&f.path===old.path&&f.stamp===old.stamp)) : [];
+      const selected=sameVersion ? unchangedSelection(s.selected,repository.files) : [];
       if (!s.commitBusy && selected.length!==s.selected.length) s.commitError='部分已选改动发生变化，请查看差异后重新选择。';
       s.selected=selected;
       s.error='';
@@ -509,15 +493,10 @@ Alpine.data('workspace',()=>Object.defineProperties({
       const upstream=local.remote==='.'?repo.local.find(b=>'refs/heads/'+b.name===local.merge)?.oid:remote?.available?remote.oid:null;
       return [local.name,local.oid,upstream];
     }).filter(row=>row[2]);
-    const comparisonKey=JSON.stringify(targets);
-    if(s.comparisonKey!==comparisonKey){
-      s.comparisonKey=comparisonKey;
-      s.counts={};
-      if(targets.length){
-        invoke('repo_compare',{projectId:id,pairs:targets.map(([,a,b])=>[a,b])}).then(counts=>{
-          if(s.comparisonKey===comparisonKey)s.counts=Object.fromEntries(targets.map(([name],i)=>[name,counts[i]]));
-        }).catch(error=>{if(this.projectId===id)this.report(error);});
-      }
+    const comparison=beginComparison(s,targets);
+    if (comparison) {
+      invoke('repo_compare',{projectId:id,pairs:comparison.pairs})
+        .then(comparison.succeed).catch(comparison.fail);
     }
     const tips=Array.from(new Set([
       repo.head, ...repo.local.map(ref=>ref.oid), ...repo.tags.map(tag=>tag.oid),
@@ -538,7 +517,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
       if(s.historyKey===key){s.historyKey=null;s.timeline.historyError=String(error);}
     } finally{if(s.historyKey===key||s.historyKey===null)s.graphBusy=false;}
   },
-  isSelected(file){return this.s.selected.some(f=>f.path===file.path&&f.group===file.group);},
+  isSelected(file){return isChangeSelected(this.s.selected,file);},
   toggleFile(file){if(this.s.commitBusy||file.group==='conflict')return;this.s.selected=this.isSelected(file)?this.s.selected.filter(f=>f.path!==file.path||f.group!==file.group):this.s.selected.concat(file);},
   inspect(commit){if(commit?.sha)return this.openTimeline(commit.sha);},
   branchView(branch,cloud){

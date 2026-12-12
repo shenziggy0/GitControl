@@ -207,6 +207,11 @@
     <button class="prompt gc-remove-confirm" type="button" :disabled="removalBusy || !!removalBlocker(removalTarget?.id)" @click="removeProject(removalTarget.id,true)">确认移除</button></div>
   </section>
 </dialog>
+<div class="notice glass" role="status" x-show="active && s.comparisonError && !notice">
+  <span x-text="'分支比较失败：'+s.comparisonError"></span>
+  <button type="button" class="prompt" @click="updateGraph(projectId)">重试</button>
+  <button type="button" class="icon-button" @click="s.comparisonError=''" aria-label="关闭比较提示"><i data-lucide="x"></i></button>
+</div>
 <div class="notice glass" role="status" x-show="notice"><span x-text="notice"></span><button class="icon-button" @click="notice=''" title="关闭提示" aria-label="关闭提示"><i data-lucide="x"></i></button></div>
 <dialog class="scrim" id="graph-refs" aria-labelledby="graph-refs-title" @click.self="$el.close()">
   <section class="settings-sheet glass">

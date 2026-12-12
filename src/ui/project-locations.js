@@ -38,3 +38,40 @@ export function projectSearchHits(projects, query) {
   }
   return hits;
 }
+
+// Keep the empty picker useful for switching projects. Once typing starts,
+// rank the active scope before incidental matches in shared parent paths.
+export function workspaceSearchHits(view) {
+  const q = searchable(view.query.trim());
+  const projects = projectSearchHits(view.listedProjects, q);
+  if (view.searchScope === 'all') {
+    // Cross-repository results have already been sorted by SHA and location.
+    const byHash = hit => !!q && hit.commit?.sha.startsWith(q);
+    const named = hit => searchable('项目 ' + hit.label).includes(q);
+    return [
+      ...view.crossHits.filter(byHash), ...projects.filter(named),
+      ...view.crossHits.filter(hit => !byHash(hit)), ...projects.filter(hit => !named(hit))
+    ].slice(0, 12);
+  }
+  const hits = q ? [] : projects;
+  if (hits.length === 12) return hits;
+  const shaQuery = /^[a-f0-9]{4,64}$/.test(q);
+  const commitHit = commit => ({key:commit.sha, label:commit.subject, kind:commit.sha.slice(0, 7), commit});
+  if (shaQuery) {
+    for (const commit of view.s.all) {
+      if (commit.sha.startsWith(q)) hits.push(commitHit(commit));
+      if (hits.length === 12) return hits;
+    }
+  }
+  for (const ref of view.refs) {
+    const kind = ref.kind === 'local' ? '本地' : '云端';
+    if (searchable(kind + ' ' + ref.name).includes(q)) hits.push({key:ref.kind+'/'+ref.name, label:ref.name, kind, ref});
+    if (hits.length === 12) return hits;
+  }
+  for (const commit of view.s.all) {
+    if (shaQuery && commit.sha.startsWith(q)) continue;
+    if (searchable(commit.sha.slice(0, 7) + ' ' + commit.subject).includes(q)) hits.push(commitHit(commit));
+    if (hits.length === 12) return hits;
+  }
+  return q ? hits.concat(projects).slice(0, 12) : hits;
+}

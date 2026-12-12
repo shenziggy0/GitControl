@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     ffi::OsString,
     fs,
-    io::{Read, Seek, Write},
+    io::{self, BufRead, BufReader, Read, Seek, Write},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -73,7 +73,7 @@ fn git_cmd(path: &Path) -> Command {
 }
 
 fn output(cmd: Command, timeout: u64) -> Result<String, String> {
-    run_git(cmd, timeout, Stdio::null())
+    run_git(cmd, timeout, Stdio::null(), read_full).map(|(text, _)| text)
 }
 
 fn output_with_input(cmd: Command, timeout: u64, input: &str) -> Result<String, String> {
@@ -82,10 +82,21 @@ fn output_with_input(cmd: Command, timeout: u64, input: &str) -> Result<String, 
     file.write_all(input.as_bytes())
         .and_then(|_| file.rewind())
         .map_err(|e| e.to_string())?;
-    run_git(cmd, timeout, Stdio::from(file))
+    run_git(cmd, timeout, Stdio::from(file), read_full).map(|(text, _)| text)
 }
 
-fn run_git(mut cmd: Command, timeout: u64, input: Stdio) -> Result<String, String> {
+fn read_full(stream: &mut dyn Read) -> io::Result<(String, bool)> {
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes)?;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), false))
+}
+
+fn run_git(
+    mut cmd: Command,
+    timeout: u64,
+    input: Stdio,
+    drain: fn(&mut dyn Read) -> io::Result<(String, bool)>,
+) -> Result<(String, bool), String> {
     let mut child = cmd
         .stdin(input)
         .stdout(Stdio::piped())
@@ -93,15 +104,10 @@ fn run_git(mut cmd: Command, timeout: u64, input: Stdio) -> Result<String, Strin
         .process_group(0)
         .spawn()
         .map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    fn drain(mut stream: impl Read) -> Vec<u8> {
-        let mut out = Vec::new();
-        let _ = stream.read_to_end(&mut out);
-        out
-    }
-    let out = thread::spawn(move || drain(stdout));
-    let err = thread::spawn(move || drain(stderr));
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let out = thread::spawn(move || drain(&mut stdout));
+    let err = thread::spawn(move || drain(&mut stderr));
     let start = Instant::now();
     let status = loop {
         if let Some(code) = child.try_wait().map_err(|e| e.to_string())? {
@@ -116,14 +122,19 @@ fn run_git(mut cmd: Command, timeout: u64, input: Stdio) -> Result<String, Strin
         }
         thread::sleep(Duration::from_millis(12));
     };
-    let text = out.join().map_err(|_| "Git 输出读取失败")?;
-    let errors = err.join().map_err(|_| "Git 错误输出读取失败")?;
+    let (text, truncated) = out
+        .join()
+        .map_err(|_| "Git 输出读取失败")?
+        .map_err(|e| e.to_string())?;
+    let (errors, _) = err
+        .join()
+        .map_err(|_| "Git 错误输出读取失败")?
+        .map_err(|e| e.to_string())?;
     if status.success() {
-        Ok(String::from_utf8_lossy(&text).into_owned())
+        Ok((text, truncated))
     } else {
-        let errors = String::from_utf8_lossy(&errors);
         let detail = if errors.trim().is_empty() {
-            String::from_utf8_lossy(&text).trim().to_string()
+            text.trim().to_string()
         } else {
             errors.trim().to_string()
         };
@@ -695,7 +706,7 @@ pub fn commit_files(p: &Project, oid: &str) -> Result<Vec<BTreeMap<&'static str,
         .collect())
 }
 pub fn patch(p: &Project, oid: Option<&str>, path: &str, group: &str) -> Result<String, String> {
-    patch_text(p, oid, path, group, None).map(|(text, _)| bounded_patch(&text))
+    patch_text(p, oid, path, group, None).map(|(text, _)| text)
 }
 
 fn patch_text(
@@ -724,7 +735,7 @@ fn patch_text(
         if let Some(old) = old.filter(|old| *old != path) {
             args.push(old);
         }
-        return read(p, &args).map(|text| (text, false));
+        return git_patch(p, &args);
     }
     if group == "untracked" {
         let path = p.path.join(path);
@@ -732,13 +743,11 @@ fn patch_text(
             .map_err(|e| e.to_string())?
             .is_symlink()
         {
-            return Ok((
-                format!(
-                    "链接 → {}",
-                    fs::read_link(path).map_err(|e| e.to_string())?.display()
-                ),
-                false,
-            ));
+            let link = format!(
+                "链接 → {}",
+                fs::read_link(path).map_err(|e| e.to_string())?.display()
+            );
+            return read_patch(&mut link.as_bytes()).map_err(|e| e.to_string());
         }
         let mut bytes = Vec::new();
         fs::File::open(path)
@@ -753,7 +762,8 @@ fn patch_text(
             }
             _ => "二进制文件".into(),
         };
-        return Ok((text, truncated));
+        let (raw, clipped) = read_patch(&mut text.as_bytes()).map_err(|e| e.to_string())?;
+        return Ok((raw, truncated || clipped));
     }
     let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--find-renames"];
     if group == "staged" {
@@ -763,15 +773,53 @@ fn patch_text(
     if let Some(old) = old.filter(|old| *old != path) {
         args.push(old);
     }
-    read(p, &args).map(|text| (text, false))
+    git_patch(p, &args)
 }
 
-fn bounded_patch(raw: &str) -> String {
-    raw.lines()
-        .take(500)
-        .map(|s| s.chars().take(1200).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
+fn git_patch(p: &Project, args: &[&str]) -> Result<(String, bool), String> {
+    let mut cmd = git_cmd(&p.path);
+    cmd.arg("--no-optional-locks").args(args);
+    run_git(cmd, 15, Stdio::null(), read_patch)
+}
+
+// Bound each read before looking for a newline. A single minified line can
+// be larger than the entire preview. UTF-8 needs at most four bytes per char.
+fn read_patch(stream: &mut dyn Read) -> io::Result<(String, bool)> {
+    const LINES: usize = 500;
+    const COLUMNS: usize = 1200;
+    const LINE_BYTES: usize = 4 * (COLUMNS + 1);
+    let mut reader = BufReader::new(stream);
+    let mut bytes = Vec::with_capacity(LINE_BYTES);
+    let mut raw = String::new();
+    let mut truncated = false;
+    for index in 0..LINES {
+        bytes.clear();
+        let n = reader
+            .by_ref()
+            .take(LINE_BYTES as u64)
+            .read_until(b'\n', &mut bytes)?;
+        if n == 0 {
+            break;
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+        } else if n == LINE_BYTES {
+            reader.skip_until(b'\n')?;
+        }
+        if index > 0 {
+            raw.push('\n');
+        }
+        let line = String::from_utf8_lossy(&bytes);
+        let mut chars = line.chars();
+        raw.extend(chars.by_ref().take(COLUMNS));
+        truncated |= chars.next().is_some();
+    }
+    // Keep consuming the pipe so a large Git producer can exit normally.
+    let remaining = io::copy(&mut reader, &mut io::sink())?;
+    Ok((raw, truncated || remaining > 0))
 }
 
 mod commit;

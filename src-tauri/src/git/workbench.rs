@@ -45,10 +45,10 @@ pub fn diff_preview(
             },
             path,
         ));
-    let (text, byte_limit) = patch_text(project, oid, after, group, Some(before))?;
-    let kind = if text.starts_with("链接 → ") {
+    let (raw, truncated) = patch_text(project, oid, after, group, Some(before))?;
+    let kind = if raw.starts_with("链接 → ") {
         "link"
-    } else if text == "二进制文件" || text.lines().any(|line| line.starts_with("Binary files "))
+    } else if raw == "二进制文件" || raw.lines().any(|line| line.starts_with("Binary files "))
     {
         "binary"
     } else if oid.is_none() && group == "untracked" {
@@ -56,13 +56,6 @@ pub fn diff_preview(
     } else {
         "patch"
     };
-    let truncated = byte_limit
-        || text.lines().count() > 500
-        || text
-            .lines()
-            .take(500)
-            .any(|line| line.chars().count() > 1200);
-    let raw = bounded_patch(&text);
     let old_path = before.to_owned();
     let mut lines = Vec::new();
     let (mut old_line, mut new_line) = (0, 0);
@@ -232,17 +225,7 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
     let q = query.to_lowercase();
     let format = "--format=%(refname)%00%(objectname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:short)%00%(symref)";
     let mut hits = Vec::new();
-    for (namespace, cloud) in [("refs/heads", false), ("refs/remotes", true)] {
-        for branch in parse_branches(&read(p, &["for-each-ref", format, namespace])?) {
-            if branch.name.to_lowercase().contains(&q) && hits.len() < 12 {
-                hits.push(SearchHit {
-                    branch: Some(branch),
-                    cloud,
-                    commit: None,
-                });
-            }
-        }
-    }
+    // Reserve the first slots for matching object IDs before the branch cap.
     let mut seen = HashSet::new();
     if q.len() >= 4 && q.bytes().all(|b| b.is_ascii_hexdigit()) {
         let candidates = read(p, &["rev-parse", &format!("--disambiguate={q}")])?;
@@ -255,6 +238,17 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
                         commit: Some(commit),
                     });
                 }
+            }
+        }
+    }
+    for (namespace, cloud) in [("refs/heads", false), ("refs/remotes", true)] {
+        for branch in parse_branches(&read(p, &["for-each-ref", format, namespace])?) {
+            if branch.name.to_lowercase().contains(&q) && hits.len() < 12 {
+                hits.push(SearchHit {
+                    branch: Some(branch),
+                    cloud,
+                    commit: None,
+                });
             }
         }
     }

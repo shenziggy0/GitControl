@@ -698,3 +698,80 @@ fn recognizes_the_antigravity_login_error() {
     assert!(!Kind::Antigravity.needs_login("context deadline exceeded"));
     assert!(!Kind::Codex.needs_login(stderr));
 }
+
+#[test]
+fn exact_commit_survives_twelve_matching_branch_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = repository(temp.path());
+    let head = run(&project.path, &["rev-parse", "HEAD"]);
+    let prefix = &head[..8];
+    for index in 0..14 {
+        run(
+            &project.path,
+            &["branch", &format!("test-{prefix}-{index}")],
+        );
+    }
+    let hits = git::search_local(&project, prefix).unwrap();
+    assert_eq!(hits.len(), 12);
+    assert_eq!(hits[0].commit.as_ref().unwrap().sha, head);
+    assert!(hits[1].branch.is_some());
+}
+
+#[test]
+fn large_patch_clips_long_lines_without_losing_later_rows_or_blocking_git() {
+    use std::io::Write;
+    let temp = tempfile::tempdir().unwrap();
+    let project = repository(temp.path());
+    let mut first = fs::File::create(project.path.join("first")).unwrap();
+    let chunk = "界".repeat(4096);
+    for _ in 0..1024 {
+        first.write_all(chunk.as_bytes()).unwrap();
+    }
+    writeln!(first, "\n下一行").unwrap();
+    drop(first);
+    let worktree = git::diff_preview(&project, None, "first", "unstaged", None).unwrap();
+    assert!(worktree.truncated);
+    assert!(worktree.raw.ends_with("\n+下一行"));
+    assert_eq!(worktree.lines[1].text, "界".repeat(1199));
+    assert_eq!(worktree.lines.last().unwrap().new, Some(2));
+    run(&project.path, &["add", "first"]);
+    let staged = git::diff_preview(&project, None, "first", "staged", None).unwrap();
+    assert!(staged.truncated);
+    assert_eq!(staged.raw, worktree.raw);
+    run(&project.path, &["commit", "-m", "大文件预览验证"]);
+    let head = run(&project.path, &["rev-parse", "HEAD"]);
+    let history = git::diff_preview(&project, Some(&head), "first", "", None).unwrap();
+    assert!(history.truncated);
+    assert_eq!(history.raw, staged.raw);
+    assert_eq!(
+        git::patch(&project, Some(&head), "first", "").unwrap(),
+        history.raw
+    );
+
+    fs::write(project.path.join("second"), "多行正文\n".repeat(200_000)).unwrap();
+    let many = git::diff_preview(&project, None, "second", "unstaged", None).unwrap();
+    assert!(many.truncated);
+    assert_eq!(many.raw.lines().count(), 500);
+}
+
+#[test]
+fn patch_preview_limits_count_unicode_scalars_and_logical_lines() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = repository(temp.path());
+    let file = project.path.join("new.txt");
+    for (input, expected, clipped) in [
+        ("🌏".repeat(1200) + "\r\n", "🌏".repeat(1200), false),
+        ("🌏".repeat(1201) + "\r\n", "🌏".repeat(1200), true),
+        ("x\n".repeat(500), "x\n".repeat(499) + "x", false),
+        ("x\n".repeat(501), "x\n".repeat(499) + "x", true),
+    ] {
+        fs::write(&file, input).unwrap();
+        let preview = git::diff_preview(&project, None, "new.txt", "untracked", None).unwrap();
+        assert_eq!(preview.truncated, clipped);
+        assert_eq!(preview.raw, expected);
+    }
+    fs::write(&file, ("🌏".repeat(1000) + "\n").repeat(34)).unwrap();
+    let preview = git::diff_preview(&project, None, "new.txt", "untracked", None).unwrap();
+    assert!(preview.truncated);
+    assert!(preview.raw.len() <= 131072 && !preview.raw.contains('�'));
+}

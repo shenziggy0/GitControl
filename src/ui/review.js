@@ -122,7 +122,7 @@ export function review() {
       if (state.commitBusy || state.commitUncertain) return;
       const index = state.selected.findIndex(change => sameFile(change, file));
       if (index < 0) return;
-      state.selected.splice(index, 1);
+      state.selected = state.selected.filter((_, i) => i !== index);
       if (!state.selected.length) state.review.selectionOpen = false;
       this.$nextTick(() => {
         if (this.s !== state || state.mode !== 'review') return;
