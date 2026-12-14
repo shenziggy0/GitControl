@@ -1,0 +1,60 @@
+.gc-operations {
+  flex: 1; min-height: 0; overflow: auto; padding: 2px 4px 24px 2px;
+  overflow-wrap: anywhere; container-type: inline-size;
+}
+.gc-operations :is(.op-toolbar, .op-toolbar > div, .op-tabs, .op-actions, fieldset, .op-row) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.gc-operations .op-toolbar { justify-content: space-between; color: var(--secondary); }
+.gc-operations .op-toolbar strong { color: var(--ink); font-size: 15px; }
+.gc-operations .op-tabs { border-bottom: 1px solid var(--line); margin: 12px 0 16px; gap: 3px; }
+.gc-operations .op-tabs button {
+  color: var(--secondary); padding: 9px 12px; border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0; font-weight: 550;
+}
+.gc-operations .op-tabs [aria-pressed=true] { color: var(--link); border-color: currentColor; }
+.gc-operations .op-panel {
+  border: 1px solid var(--line); background: var(--surface); box-shadow: var(--panel-shadow);
+  border-radius: var(--radius); margin: 0 0 14px; padding: 18px 20px;
+}
+.gc-operations .op-actions button:not(.primary), .gc-operations .op-toolbar button {
+  color: var(--secondary); min-height: 34px; padding: 6px 12px; border: 1px solid var(--line);
+}
+.gc-operations .op-actions button[aria-pressed=true] {
+  color: var(--link); background: var(--accent-soft); border-color: transparent; font-weight: 600;
+}
+.gc-operations :is(.op-note, .op-status p) { margin-top: 12px; color: var(--secondary); }
+.gc-operations .op-status p {
+  padding: 9px 12px; border-radius: 8px; background: var(--subtle);
+  white-space: pre-wrap; -webkit-user-select: text; user-select: text;
+}
+.gc-operations .op-status .op-error { color: var(--red); background: var(--red-well); }
+.gc-operations .op-status .op-alert { color: var(--amber); background: var(--amber-well); }
+.gc-operations .op-status .op-ok { color: var(--teal); background: var(--teal-well); }
+.gc-operations fieldset { min-width: 0; align-items: end; gap: 14px; margin: 16px 0 0; border: 0; padding: 0; }
+.gc-operations label { display: grid; gap: 6px; flex: 1 1 230px; min-width: 0; color: var(--secondary); }
+.gc-operations :is(input, select) {
+  width: 100%; min-width: 0; background: var(--surface); color: var(--ink); height: 36px;
+  border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 9px; text-overflow: ellipsis;
+}
+.gc-operations .primary { min-height: 36px; padding-inline: 15px; }
+.gc-operations .op-confirm { margin-top: 16px; background: var(--subtle); padding: 16px; border-radius: 10px; }
+.gc-operations .op-confirm p { margin-top: 8px; -webkit-user-select: text; user-select: text; }
+.gc-operations .op-confirm .op-actions { margin-top: 16px; justify-content: flex-end; }
+.gc-operations .op-confirm .op-destructive { color: var(--red); background: var(--red-well); border: 1px solid currentColor; }
+.gc-operations .op-confirm .op-destructive:hover:enabled { color: var(--red-well); background: var(--red); }
+.gc-operations h2 { font: 600 16px/1.4 var(--sans); }
+.gc-operations :is(.op-row, .op-note) + h2 { margin-top: 22px; }
+.gc-operations .op-row { width: 100%; text-align: left; padding: 10px 6px; gap: 6px 12px; min-height: 38px; }
+.gc-operations .op-row + .op-row { border-top: 1px solid var(--line); }
+.gc-operations button.op-row { color: var(--link); }
+.gc-operations .op-row small { color: var(--muted); font-size: 12px; }
+.gc-operations .op-row span { flex: 1 1 200px; min-width: 0; }
+.gc-operations div.op-row { -webkit-user-select: text; user-select: text; }
+@container (max-width: 520px) {
+  .gc-operations .op-panel { padding: 14px 12px; }
+  .gc-operations .op-tabs button { padding: 7px 8px; }
+  .gc-operations .op-actions { gap: 5px; }
+  .gc-operations fieldset { flex-direction: column; align-items: stretch; }
+  .gc-operations label { flex-basis: auto; }
+}

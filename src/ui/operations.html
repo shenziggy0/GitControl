@@ -1,0 +1,93 @@
+<section class="gc-operations" :hidden="s.tool!=='operations'" aria-label="Git 操作" @keydown.escape="if(s.ops.preview){$event.stopPropagation();cancelOperation()}">
+  <div class="op-toolbar">
+    <div>
+      <strong x-text="s.ops.info?.repo.branch || '分离 HEAD'"></strong>
+      <code x-text="short(s.ops.info?.repo.head) || '尚无提交'"></code>
+      <span x-text="s.ops.info?.repo.files.length ? s.ops.info.repo.files.length+' 组改动' : '工作区干净'" x-show="s.ops.info"></span>
+    </div>
+    <button class="prompt" :disabled="!!s.ops.busy" @click="reloadOperations()"><i data-lucide="refresh-cw"></i>刷新</button>
+  </div>
+  <nav class="op-tabs" aria-label="操作类别">
+    <template x-for="group in opGroups" :key="group.label">
+      <button :aria-pressed="group.actions.includes(s.ops.kind)" :disabled="!!s.ops.busy" @click="selectOperation(group.actions[0])" x-text="group.label"></button>
+    </template>
+  </nav>
+  <div class="op-panel">
+    <div class="op-actions" role="group" aria-label="选择操作">
+      <template x-for="key in opGroup.actions" :key="key">
+        <button :aria-pressed="key===s.ops.kind" :disabled="!!s.ops.busy" @click="selectOperation(key)" x-text="opChoices[key].label"></button>
+      </template>
+    </div>
+    <div class="op-status" tabindex="-1" x-ref="operationStatus">
+      <p role="status" x-show="s.ops.busy" x-text="s.ops.busy==='read'?'正在读取仓库…':s.ops.busy==='apply'?'正在核对并执行…':'正在核对影响范围…'"></p>
+      <p class="op-ok" role="status" x-show="s.ops.success" x-text="s.ops.success"></p>
+      <p class="op-error" role="alert" x-show="s.ops.error" x-text="s.ops.error"></p>
+      <p class="op-alert" role="alert" x-show="s.ops.info?.blocked" x-text="s.ops.info?.blocked"></p>
+      <button class="prompt" x-show="s.ops.info?.blocked" @click="openProjectTerminal()">打开项目终端</button>
+    </div>
+    <form x-ref="operationForm" tabindex="-1" x-show="s.ops.info && !s.ops.info?.blocked && !s.ops.preview" @submit.prevent="previewOperation()">
+      <p class="op-note" x-show="opAction.hint" x-text="opAction.hint"></p>
+      <fieldset :disabled="!!s.ops.busy">
+        <label x-show="opAction.select">
+          <span x-text="opAction.select"></span>
+          <select :value="s.ops.target" :required="!!opAction.select" :disabled="!opAction.select || !opOptions.length" @change="s.ops.target=$event.target.value">
+            <option value="" :selected="!s.ops.target" x-text="opOptions.length?'请选择':'没有可用选项'"></option>
+            <template x-for="item in opOptions" :key="item.value">
+              <option :value="item.value" :selected="s.ops.target===item.value" x-text="item.label"></option>
+            </template>
+          </select>
+        </label>
+        <label x-show="opAction.sha">
+          <span x-text="opAction.required?'提交 SHA':'起始提交 SHA（可选）'"></span>
+          <input :value="s.ops.target" @input="s.ops.target=$event.target.value.trim()" :required="!!opAction.required" :disabled="!opAction.sha" maxlength="64" :placeholder="opAction.required?'完整 SHA':'留空使用当前提交'" autocomplete="off" spellcheck="false">
+        </label>
+        <label x-show="opAction.name">
+          <span x-text="opAction.name"></span>
+          <input x-model="s.ops.name" :disabled="!opAction.name" :required="!!opAction.name && s.ops.kind!=='saveStash'" maxlength="200" autocomplete="off" spellcheck="false">
+        </label>
+        <button class="primary" type="submit" x-ref="operationSubmit" :disabled="!!s.ops.busy || (opAction.select && !s.ops.target)">预览影响</button>
+      </fieldset>
+    </form>
+    <div class="op-confirm" tabindex="-1" x-ref="operationPreview" x-show="s.ops.preview" aria-label="确认操作">
+      <h2 x-text="s.ops.preview?.title"></h2>
+      <p x-text="s.ops.preview?.detail"></p>
+      <p class="op-note" x-show="s.ops.preview?.recovery" x-text="s.ops.preview?.recovery"></p>
+      <div class="op-actions">
+        <button class="prompt" :disabled="!!s.ops.busy" @click="cancelOperation()">取消</button>
+        <button class="primary" :class="{'op-destructive':['delete','deleteTag','removeTree','dropStash','undo','rebase'].includes(s.ops.kind)}" :disabled="!!s.ops.busy" @click="applyOperation()" x-text="'确认'+opAction.label"></button>
+      </div>
+    </div>
+  </div>
+  <template x-if="s.ops.info && opGroup.actions.includes('addTree')">
+    <div class="op-panel">
+      <h2>工作树</h2>
+      <template x-for="tree in s.ops.info.trees" :key="tree.path">
+        <div class="op-row"><strong x-text="tree.branch || '分离 HEAD'"></strong><code x-text="short(tree.oid)"></code><span x-text="tree.path"></span></div>
+      </template>
+    </div>
+  </template>
+  <template x-if="s.ops.info && opGroup.actions.includes('saveStash')">
+    <div class="op-panel">
+      <h2>已保存的进度</h2>
+      <p class="op-note" x-show="!s.ops.info?.stashes.length">当前仓库没有 stash 记录。</p>
+      <template x-for="entry in s.ops.info.stashes" :key="entry.key">
+        <div class="op-row"><strong x-text="entry.key"></strong><code x-text="short(entry.oid)"></code><span x-text="entry.label"></span></div>
+      </template>
+    </div>
+  </template>
+  <template x-if="s.ops.info && opGroup.actions.includes('recover')">
+    <div class="op-panel">
+      <h2>本地恢复点</h2>
+      <p class="op-note">恢复分支会创建新分支，保留当前工作区。标签和 stash 可按原对象恢复。</p>
+      <p class="op-note" x-show="!s.ops.info?.points.length">还没有恢复点，可从下面的引用日志挑选提交。</p>
+      <template x-for="entry in s.ops.info.points" :key="entry.key">
+        <button class="op-row" :disabled="!!s.ops.busy || !!s.ops.preview" @click="chooseRecovery(entry)" x-text="pointLabel(entry)"></button>
+      </template>
+      <h2>引用日志 · 最近 200 条</h2>
+      <p class="op-note">点击旧提交可恢复误删的分支。Git 仅保留尚未过期的本地记录。</p>
+      <template x-for="(entry,index) in s.ops.info.log" :key="index">
+        <button class="op-row" :disabled="!!s.ops.busy || !!s.ops.preview" @click="chooseRecovery(entry)"><code x-text="short(entry.oid)"></code><span x-text="entry.label"></span><small x-text="entry.key"></small></button>
+      </template>
+    </div>
+  </template>
+</section>
