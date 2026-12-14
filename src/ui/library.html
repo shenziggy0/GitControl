@@ -1,56 +1,81 @@
 <section class="gc-home" :hidden="!atLibrary" aria-labelledby="gc-home-title">
-  <header class="gc-home-heading">
-    <div><h1 id="gc-home-title" tabindex="-1">仓库总览</h1><p>在一个工作空间里管理本地 Git 项目。</p></div>
-    <button class="gc-outline-button" x-show="projects.length" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹</button>
-  </header>
+  <div class="gc-home-layout">
+    <header class="gc-home-heading">
+      <h1 id="gc-home-title" tabindex="-1">仓库总览</h1>
+      <button class="gc-guide-link gc-lift" x-show="!projects.length" @click="openGuide('open')"><i data-lucide="book-open"></i>工作流指南</button>
+      <button class="primary gc-open-folder" x-show="projects.length" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹</button>
+    </header>
 
-  <div class="gc-intro" x-show="!projects.length">
-    <div class="gc-intro-copy">
+    <section class="gc-intro" x-show="!projects.length">
+      <div class="gc-intro-art" aria-hidden="true">
+        <svg viewBox="0 0 640 180" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M0 96H640M52 96c53 0 45-55 94-55h100c50 0 36 55 96 55M306 96c60 0 53 47 102 47h72c52 0 44-47 98-47" />
+          <path d="M0 146h91c49 0 45-50 94-50M380 96c54 0 45-60 101-60h159" stroke-dasharray="5 5" />
+          <g fill="var(--surface)">
+            <circle cx="82" cy="146" r="5"/><circle cx="172" cy="41" r="6"/><circle cx="123" cy="96" r="6"/>
+            <circle cx="208" cy="96" r="5"/><circle cx="510" cy="36" r="5"/><circle cx="555" cy="96" r="6"/>
+            <circle cx="453" cy="143" r="6"/><circle cx="465" cy="96" r="5"/>
+          </g>
+        </svg>
+        <img :src="folderArtwork" width="960" height="640" alt="">
+      </div>
       <h2>打开第一个仓库</h2>
-      <p>选择一个 Git 仓库，查看提交历史与文件改动。<br>也可以打开父目录，集中管理多个仓库。</p>
-      <button class="gc-open-folder" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹<i data-lucide="arrow-right"></i></button>
-    </div>
-    <div class="gc-intro-art" aria-hidden="true"><img :src="folderArtwork" width="960" height="640" alt=""></div>
-  </div>
+      <p>选择本地 Git 仓库查看历史和改动，<br>或打开父目录，集中管理多个仓库。</p>
+      <button class="primary gc-open-folder" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹</button>
+    </section>
 
-  <section class="gc-home-projects" x-show="projects.length" aria-labelledby="gc-home-projects-title">
-    <div class="gc-section-title"><h2 id="gc-home-projects-title">我的项目 <small x-text="projects.length+' 个项目'"></small></h2>
-      <button class="gc-manage-projects" @click="$refs.repoPicker.showModal()"><i data-lucide="settings-2"></i>管理仓库</button>
-    </div>
-    <div class="gc-project-grid">
-      <template x-for="item in listedProjects" :key="item.id">
-        <button class="gc-project-tile" @click="selectProject(item.id,false)" :title="item.path">
-          <i data-lucide="folder-git-2"></i><span><strong x-text="item.name"></strong><small :class="{'gc-distinct-path':item.displayName!==item.name}" x-text="item.location"></small></span><i data-lucide="chevron-right"></i>
-        </button>
-      </template>
-    </div>
-  </section>
+    <section class="gc-home-projects" x-show="projects.length" aria-labelledby="gc-home-projects-title">
+      <div class="gc-section-title">
+        <h2 id="gc-home-projects-title">我的项目 <small x-roll="projects.length"></small></h2>
+        <button class="gc-manage-projects gc-lift" @click="$refs.repoPicker.showModal()"><i data-lucide="settings-2"></i>管理仓库</button>
+      </div>
+      <div class="gc-project-list">
+        <template x-for="item in listedProjects" :key="item.id">
+          <button class="gc-project-tile gc-lift" @click="selectProject(item.id,false)" :title="item.path" :aria-current="item.id===projectId?'true':false">
+            <i data-lucide="folder-git-2"></i>
+            <span><strong x-text="item.name"></strong><small :class="{'gc-distinct-path':item.displayName!==item.name}" x-text="item.location"></small></span>
+            <i data-lucide="chevron-right"></i>
+          </button>
+        </template>
+      </div>
+    </section>
 
-  <section aria-labelledby="gc-workflows-title">
-    <div class="gc-section-title"><h2 id="gc-workflows-title">常用工作流</h2></div>
-    <div class="gc-workflows">
-      <button @click="navigateTo('history')" :disabled="workflowBusy" class="gc-workflow gc-history-guide">
-        <span class="gc-workflow-art" aria-hidden="true"><i data-lucide="git-graph"></i></span>
-        <strong>追踪提交历史</strong><span>沿分支和标签，找到每一次修改。</span><i class="gc-guide-arrow" data-lucide="arrow-up-right"></i>
+    <section class="gc-workflows" aria-labelledby="gc-workflows-title">
+      <h2 id="gc-workflows-title">常用工作流</h2>
+      <button @click="navigateTo('history')" :disabled="workflowBusy" class="gc-workflow gc-lift">
+        <svg class="gc-workflow-art" viewBox="0 0 60 48" aria-hidden="true">
+          <path d="M11 39V9m0 25c0-14 28-4 28-19V9" />
+          <circle cx="11" cy="37" r="4"/><circle cx="11" cy="10" r="4"/><circle cx="39" cy="10" r="4"/>
+        </svg>
+        <span><strong>追踪提交历史</strong>按分支、标签或提交号查找记录</span><i data-lucide="arrow-up-right"></i>
       </button>
-      <button @click="navigateTo('review')" :disabled="workflowBusy" class="gc-workflow gc-review-guide">
-        <span class="gc-workflow-art" aria-hidden="true"><i data-lucide="file-diff"></i></span>
-        <strong>审阅工作区改动</strong><span>逐行对照差异，选择要提交的文件。</span><i class="gc-guide-arrow" data-lucide="arrow-up-right"></i>
+      <button @click="navigateTo('review')" :disabled="workflowBusy" class="gc-workflow gc-lift">
+        <svg class="gc-workflow-art" viewBox="0 0 60 48" aria-hidden="true">
+          <rect x="5" y="6" width="30" height="27" rx="4"/><path d="M14 15h12" stroke="var(--red)"/>
+          <rect x="18" y="21" width="30" height="21" rx="4"/><path d="M28 31.5h10m-5-5v10" stroke="var(--teal)"/>
+        </svg>
+        <span><strong>审阅工作区改动</strong>逐行对比差异，选择文件提交</span><i data-lucide="arrow-up-right"></i>
       </button>
-      <button @click="navigateTo('portfolio')" :disabled="workflowBusy" class="gc-workflow gc-portfolio-guide">
-        <span class="gc-workflow-art" aria-hidden="true"><i data-lucide="layers"></i></span>
-        <strong>巡检多个仓库</strong><span>在父目录里汇总改动与待推送提交。</span><i class="gc-guide-arrow" data-lucide="arrow-up-right"></i>
+      <button @click="navigateTo('portfolio')" :disabled="workflowBusy" class="gc-workflow gc-lift">
+        <svg class="gc-workflow-art" viewBox="0 0 60 48" aria-hidden="true">
+          <path d="m5 31 21 11 21-11-21-11Z"/><path d="m5 24 21 11 21-11-21-11Z"/><path d="m5 17 21 11 21-11L26 6Z"/>
+        </svg>
+        <span><strong>巡检多个仓库</strong>汇总父目录下的改动和待推送提交</span><i data-lucide="arrow-up-right"></i>
       </button>
-    </div>
-  </section>
-  <section aria-labelledby="gc-commands-title">
-    <div class="gc-section-title"><h2 id="gc-commands-title">常用 Git 命令</h2></div>
-    <div class="gc-command-list">
+    </section>
+
+    <section class="gc-commands" aria-labelledby="gc-commands-title">
+      <h2 id="gc-commands-title"><i data-lucide="square-terminal"></i>常用 Git 命令</h2>
       <template x-for="item in gitCommands" :key="item.command">
-        <div class="gc-command"><i data-lucide="square-terminal"></i><span x-text="item.label"></span><code x-text="item.command"></code>
-          <button class="gc-icon" @click="copyCommand(item.command)" :aria-label="'复制 '+item.command" title="复制命令"><i data-lucide="copy"></i></button>
+        <div class="gc-command">
+          <span x-text="item.label"></span>
+          <div><b aria-hidden="true">$</b><code x-text="item.command"></code></div>
+          <button class="gc-icon" @click="copyText(item.command)" :aria-label="'复制 '+item.command" title="复制命令"
+            :aria-busy="copying===item.command" :class="{'gc-copied':copied===item.command}">
+            <span class="gc-copy-icon"><i data-lucide="copy"></i><i data-lucide="check"></i></span>
+          </button>
         </div>
       </template>
-    </div>
-  </section>
+    </section>
+  </div>
 </section>

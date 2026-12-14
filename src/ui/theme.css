@@ -7,7 +7,7 @@
   --hover: #e3e9f3;
   --ink: #182338;
   --ink-2: #28354a;
-  --secondary: #56667d;
+  --secondary: #3d4b63;
   --muted: #586981;
   --faint: #929fb0;
   --line: #dfe5ef;
@@ -50,18 +50,24 @@
   --float-shadow: 0 18px 60px rgb(15 33 61 / 17%), 0 3px 10px rgb(15 33 61 / 8%);
   --sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --radius: 12px;
+  --radius: 16px;
+  --page-title: 720 clamp(26px, 2.2vw, 32px)/1.25 var(--sans);
+  --panel-shadow: 0 2px 4px rgb(22 46 91 / 3%), 0 5px 18px rgb(22 46 91 / 2%);
+  --rail: #f8faff;
+  --chart: #2873dc;
   --ease: cubic-bezier(.22,1,.36,1);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --app: #12161f;
+  --rail: #19212e;
+  --chart: #77abff;
   --surface: #1d2532;
   --subtle: #263140;
   --hover: #303e51;
   --ink: #edf2fa;
   --ink-2: #d5deeb;
-  --secondary: #adbcd0;
+  --secondary: #ccd6e6;
   --muted: #adbcd0;
   --faint: #8593a8;
   --line: #313d4e;

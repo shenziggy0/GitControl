@@ -87,7 +87,7 @@ export function nextDiffCell(rows, index, side, key) {
 
 export function reviewSession() {
   return { review: {
-    detail: null, query: '', selectionOpen: false, layout: 'unified', compactPane: 'list', desktopPane: 'both',
+    detail: null, query: '', confirmed: false, selectionOpen: false, layout: 'unified', compactPane: 'list', desktopPane: 'both',
     width: 275, listScroll: 0, patchScroll: 0, patchLeft: 0
   } };
 }
@@ -154,6 +154,19 @@ export function review() {
       if (missingStaged) return '同一文件有两组改动。提交未暂存内容时，请同时勾选该文件的已暂存组。';
       if (state.commitDraft.trim() && !/[\u3400-\u9fff]/.test(state.commitDraft)) return '提交说明需要包含中文。';
       return '';
+    },
+    async submitReview() {
+      if (!this.canSubmitReview) return;
+      const state = this.s;
+      const before = state.lastCommit;
+      state.review.confirmed = false;
+      await this.submitSelected();
+      if (!state.lastCommit || state.lastCommit === before || state.commitError) return;
+      const oid = state.lastCommit;
+      state.review.confirmed = true;
+      setTimeout(() => {
+        if (state.lastCommit === oid) state.review.confirmed = false;
+      }, 1600);
     },
     get canSubmitReview() {
       const state = this.s;

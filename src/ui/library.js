@@ -1,6 +1,7 @@
 import { transitionPanel } from './workspace-transitions.js';
 import folderArtwork from './assets/workspace-folder.webp';
 
+let copyReset;
 const gitCommands = [
   {label:'查看工作区状态', command:'git status --short --branch'},
   {label:'浏览提交关系', command:'git log --oneline --graph -n 20'},
@@ -73,11 +74,21 @@ export const library = {
     this.$refs.more.focus();
     this.openGuide(guides[topic] ? topic : 'open');
   },
-  async copyCommand(command){
+  copying:'', copied:'',
+  async copyText(text){
+    if (!text || this.copying) return;
+    clearTimeout(copyReset);
+    this.copied='';
+    this.copying=text;
     try {
-      await navigator.clipboard.writeText(command);
-      this.report('已复制 '+command);
-    } catch { this.report('未能访问剪贴板，可直接选中命令复制。'); }
+      await navigator.clipboard.writeText(text);
+      this.copied=text;
+      copyReset=setTimeout(()=>{ this.copied=''; },1600);
+    } catch {
+      this.report('无法写入剪贴板，请重试或手动复制。'+text);
+    } finally {
+      this.copying='';
+    }
   },
   navigateTo(view){
     this.menu=false;

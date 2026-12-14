@@ -40,7 +40,7 @@
           </section>
         </template>
       </div>
-      <form class="review-composer" @submit.prevent="if (canSubmitReview) submitSelected()">
+      <form class="review-composer" @submit.prevent="submitReview()">
         <div class="review-compose-head"><label for="review-message">提交说明</label>
           <button type="button" class="review-selection-toggle" :disabled="!s.selected.length"
             :aria-expanded="!!s.selected.length && s.review.selectionOpen" aria-controls="review-selection"
@@ -63,8 +63,13 @@
         <p class="review-target" id="review-commit-target"><i data-lucide="git-branch"></i><span x-text="reviewCommitTarget"></span></p>
         <div class="review-submit-actions">
           <button type="submit" class="review-submit" :disabled="!canSubmitReview" aria-describedby="review-commit-target"
-            title="提交所选改动（⌘Enter）" aria-keyshortcuts="Meta+Enter Control+Enter">
-            <i data-lucide="git-commit-horizontal"></i><span x-text="s.commitBusy?'正在提交…':'提交所选改动'"></span></button>
+            :aria-busy="s.commitBusy" :aria-label="s.commitBusy?'正在提交':'提交所选改动'" title="提交所选改动（⌘Enter）" aria-keyshortcuts="Meta+Enter Control+Enter">
+            <span class="review-submit-state" :data-result="s.commitBusy?'busy':s.review.confirmed&&!s.selected.length?'done':'ready'">
+              <span data-state="ready"><i data-lucide="git-commit-horizontal"></i>提交所选改动</span>
+              <span data-state="busy">正在提交…</span>
+              <span data-state="done"><i data-lucide="check"></i>已提交</span>
+            </span>
+          </button>
           <button type="button" class="review-secondary" @click="suggestCommitMessage()" :disabled="!s.selected.length || s.commitUncertain || s.commitBusy || !!s.running || selectedAgentOption?.questions===false">生成说明</button>
           <button type="button" class="review-link" x-show="s.running" @click="cancel()">停止</button>
         </div>

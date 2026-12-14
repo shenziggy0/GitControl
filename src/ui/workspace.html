@@ -1,16 +1,16 @@
 <aside class="gc-library" aria-label="工作空间导航">
-  <div class="gc-library-title" data-tauri-drag-region><span class="gc-brand" aria-hidden="true"><i data-lucide="git-branch"></i></span><strong data-tauri-drag-region>GitControl</strong></div>
+  <div class="gc-library-title" data-tauri-drag-region><span class="brand-mark" aria-hidden="true"></span><strong data-tauri-drag-region>GitControl</strong></div>
   <div class="gc-side-scroll">
     <h2 class="gc-library-label">工作空间</h2>
-    <nav class="gc-switch" aria-label="工作空间">
+    <nav x-slide class="gc-switch" aria-label="工作空间">
       <button @click="navigateTo('library')" :aria-current="atLibrary?'page':false" title="仓库总览"><i data-lucide="layout-grid"></i><span>仓库总览</span></button>
       <button @click="navigateTo('history')" :disabled="workflowBusy" :aria-current="active && s.mode==='history'?'page':false" title="提交时间线"><i data-lucide="git-graph"></i><span>提交时间线</span></button>
-      <button @click="navigateTo('review')" :disabled="workflowBusy" :aria-current="active && s.mode==='review'?'page':false" title="工作区改动"><i data-lucide="file-diff"></i><span>工作区改动</span><b x-show="active && fileCount" x-text="fileCount"></b></button>
+      <button @click="navigateTo('review')" :disabled="workflowBusy" :aria-current="active && s.mode==='review'?'page':false" title="工作区改动"><i data-lucide="file-diff"></i><span>工作区改动</span><b x-show="active && fileCount" x-roll="fileCount"></b></button>
       <button x-show="s.repo?.kind==='folder'" @click="navigateTo('portfolio')" :aria-current="s.repo?.kind==='folder' && s.mode==='history'?'page':false" title="多仓巡检"><i data-lucide="layers"></i><span>多仓巡检</span></button>
     </nav>
     <div class="gc-side-tools">
       <h2 class="gc-library-label">仓库工具</h2>
-      <nav class="gc-switch" aria-label="仓库工具">
+      <nav x-slide class="gc-switch" aria-label="仓库工具">
         <button @click="navigateTo('branches')" :aria-current="s.mode==='tools' && s.tool==='branches'?'page':false"><i data-lucide="git-branch"></i><span>分支与远端</span></button>
         <button @click="navigateTo('snapshots')" :aria-current="s.mode==='tools' && s.tool==='snapshots'?'page':false"><i data-lucide="history"></i><span>工作树快照</span></button>
         <button @click="navigateTo('chat')" :aria-current="s.mode==='tools' && s.tool==='chat'?'page':false"><i data-lucide="message-square"></i><span>Agent 问答</span></button>
@@ -24,13 +24,12 @@
       </template></div>
     </section>
   </div>
-  <div class="gc-library-bottom"><button @click="addProject()"><i data-lucide="plus"></i>添加仓库</button></div>
+  <div class="gc-library-bottom"><button class="gc-lift" :disabled="choosingFolder" @click="addProject()"><i data-lucide="plus"></i>添加仓库</button></div>
 </aside>
 <header class="gc-toolbar" data-tauri-drag-region>
   <div class="gc-location" data-tauri-drag-region>
-    <span class="gc-breadcrumb-root">工作空间</span><span class="gc-breadcrumb-slash" aria-hidden="true">/</span>
     <button class="gc-repo-button" x-ref="repoSwitch" @click="$refs.repoPicker.showModal()" title="切换或添加仓库" aria-label="切换或添加仓库">
-      <span x-text="selectedProjectLabel"></span><i data-lucide="chevron-down"></i>
+      <i data-lucide="folder-git-2"></i><span x-text="selectedProjectLabel"></span><i data-lucide="chevron-down"></i>
     </button>
     <label class="gc-branch-picker" :class="{'gc-history-scope':browsingOtherScope}" x-show="active && s.mode==='history'" :title="browsingOtherScope?scopeLabel:'浏览 '+scopeLabel">
       <i data-lucide="git-branch"></i><span x-text="scopeLabel"></span><i data-lucide="chevron-down"></i>
@@ -42,11 +41,11 @@
     </label>
   </div>
   <div class="gc-actions">
-    <button class="gc-push" x-show="active" @click="openSync(true)" :title="pushLabel+' · '+pushStatus.hint" :aria-label="'推送状态：'+pushLabel+'，查看详情'"><i data-lucide="arrow-up-from-line"></i><span class="gc-push-branch" x-show="pushBranchLabel" x-text="pushBranchLabel"></span> <span class="gc-push-state" x-text="pushStatus.label"></span></button>
-    <button class="gc-launch" x-ref="launch" @click="openSearch($el)" title="快速打开（⌘P）" aria-label="快速打开"><i data-lucide="search"></i><span>快速搜索</span><kbd>⌘ P</kbd></button>
-    <button class="gc-appearance" @click="setAppearance(darkAppearance?'light':'dark')" :title="darkAppearance?'切到浅色外观':'切到深色外观'" :aria-label="darkAppearance?'切到浅色外观':'切到深色外观'"><span x-show="!darkAppearance"><i data-lucide="sun"></i></span><span x-show="darkAppearance"><i data-lucide="moon"></i></span></button>
+    <button class="gc-push gc-lift" x-show="active" @click="openSync(true)" :title="pushLabel+' · '+pushStatus.hint" :aria-label="'推送状态：'+pushLabel+'，查看详情'"><i data-lucide="arrow-up-from-line"></i><span class="gc-push-branch" x-show="pushBranchLabel" x-text="pushBranchLabel"></span> <span class="gc-push-state" x-text="pushStatus.label"></span></button>
+    <button class="gc-launch gc-lift" x-ref="launch" @click="openSearch($el)" title="快速打开（⌘P）" aria-label="快速打开"><i data-lucide="search"></i><span>搜索项目、分支或提交</span><kbd>⌘ P</kbd></button>
+    <button class="gc-appearance gc-lift" @click="setAppearance(darkAppearance?'light':'dark')" :title="darkAppearance?'切到浅色外观':'切到深色外观'" :aria-label="darkAppearance?'切到浅色外观':'切到深色外观'"><span x-show="!darkAppearance"><i data-lucide="sun"></i></span><span x-show="darkAppearance"><i data-lucide="moon"></i></span></button>
     <div class="gc-menu-host" @click.outside="menu=false" @keydown.escape="menu=false;$refs.more.focus()">
-      <button x-ref="more" aria-label="仓库菜单" title="仓库菜单" :aria-expanded="menu" @click="menu=!menu"><i data-lucide="settings-2"></i></button>
+      <button class="gc-lift" x-ref="more" aria-label="仓库菜单" title="仓库菜单" :aria-expanded="menu" @click="menu=!menu"><i data-lucide="settings-2"></i></button>
       <div class="gc-menu" x-show="menu" x-cloak>
         <button :disabled="!project" @click="menu=false;refresh(projectId,true)"><i data-lucide="refresh-cw"></i>刷新仓库状态</button>
         <button :disabled="!active" @click="menu=false;openTool('branches')"><i data-lucide="git-branch"></i>分支与远端位置</button>
@@ -173,7 +172,7 @@
   <i data-lucide="folder-git-2"></i><span class="status-path" :title="project?.path" x-text="project?.path.split('/').filter(Boolean).slice(-2).join(' / ') || (desktopApp?'本地工作空间':'浏览器预览')"></span><span class="grow"></span>
   <button x-show="active" @click="openTool('branches')" :title="remoteChecks.map(remoteText).join(' · ') || '未配置远端'"><i data-lucide="cloud"></i><span x-text="cloudStatus"></span></button>
   <span x-show="!project">尚未打开仓库</span>
-  <span x-show="active"><i class="status-dot" :class="{'modified':fileCount}"></i><span x-text="fileCount ? fileCount+' 个改动文件' : '工作区干净'"></span></span>
+  <span x-show="active"><i class="status-dot" :class="{'modified':fileCount}"></i><span x-show="fileCount"><span x-roll="fileCount"></span> 个改动文件</span><span x-show="!fileCount">工作区干净</span></span>
 </footer>
 <dialog class="scrim" x-ref="repoPicker" aria-labelledby="repo-picker-title" @click.self="$el.close()">
   <section class="gc-repos settings-sheet"><div class="caption"><h2 id="repo-picker-title">仓库与文件夹</h2><button class="icon-button" @click="$refs.repoPicker.close()" aria-label="关闭仓库列表"><i data-lucide="x"></i></button></div>
@@ -212,6 +211,7 @@
   <button type="button" class="prompt" @click="updateGraph(projectId)">重试</button>
   <button type="button" class="icon-button" @click="s.comparisonError=''" aria-label="关闭比较提示"><i data-lucide="x"></i></button>
 </div>
+<span class="gc-sr" role="status" x-text="copied?'已复制到剪贴板':''"></span>
 <div class="notice glass" role="status" x-show="notice"><span x-text="notice"></span><button class="icon-button" @click="notice=''" title="关闭提示" aria-label="关闭提示"><i data-lucide="x"></i></button></div>
 <dialog class="scrim" id="graph-refs" aria-labelledby="graph-refs-title" @click.self="$el.close()">
   <section class="settings-sheet glass">
@@ -226,11 +226,11 @@
         :aria-activedescendant="selectedSearchHit?searchOptionId(selectedSearchHit.key):null" @input="selectedSearchKey=null;if(!$event.isComposing) $nextTick(()=>scheduleSearch())" @compositionend="$nextTick(()=>scheduleSearch())" @keydown="searchKey($event)" placeholder="搜索项目、分支或提交…" aria-label="搜索项目、分支或提交">
       <button class="escape" @click="closeSearch()" aria-label="关闭搜索">Esc</button>
     </div>
-    <div class="search-scope inline-actions" aria-label="搜索范围">
+    <div class="search-scope inline-actions" :data-scope="searchScope" aria-label="搜索范围">
       <button class="prompt" :aria-pressed="searchScope==='project'" @click="changeSearchScope('project')">当前仓库</button>
       <button class="prompt" :aria-pressed="searchScope==='all'" @click="changeSearchScope('all')">所有项目</button>
     </div>
-    <div class="options" role="listbox" aria-label="搜索结果" id="search-options">
+    <div x-slide class="options" role="listbox" aria-label="搜索结果" id="search-options">
       <template x-for="m in matches" :key="m.key"><button type="button" role="option" tabindex="-1" :id="searchOptionId(m.key)" :aria-selected="selectedSearchKey===m.key" @click="choose(m.key)"><small x-text="m.kind"></small><span class="search-hit-label"><span x-text="m.label"></span><small x-show="m.location" :class="{'gc-project-path':m.project}" :title="m.path" x-text="m.location"></small></span><i data-lucide="corner-down-left"></i></button></template>
     </div>
     <p class="no-results" role="status" x-show="crossBusy||(!matches.length&&!crossFailures)" x-text="crossBusy?'正在搜索所有项目…':query?(searchScope==='project'?'当前仓库没有匹配的分支或提交':'所有项目中没有匹配结果'):'可按项目名、分支名或提交搜索。'"></p>

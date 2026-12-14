@@ -2,7 +2,7 @@ import Alpine from 'alpinejs';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
-  Copy, LayoutGrid, Moon, Sun, ArrowRight, createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
+  BookOpen, Check, Copy, LayoutGrid, Moon, Sun, ArrowRight, createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff,
   FileText, FolderGit2, FolderOpen, GitBranch, GitCommitHorizontal, GitCompareArrows,
   GitGraph, History, Layers, ListFilter, MessageSquare, PanelLeft, PanelRight,
@@ -13,7 +13,7 @@ import libraryTemplate from './library.html?raw';
 import { library } from './library.js';
 import { projectLocations, workspaceSearchHits } from './project-locations.js';
 import { beginComparison, unchangedSelection, isChangeSelected } from './repository-state.js';
-import { registerRollingNumbers } from './workspace-transitions.js';
+import { registerRollingNumbers, registerSelectionSlide } from './workspace-transitions.js';
 import timelineTemplate from './timeline.html?raw';
 import reviewTemplate from './review.html?raw';
 import portfolioTemplate from './portfolio.html?raw';
@@ -95,7 +95,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
   selectionVersion:0, openingChild:false,
   get project(){return this.projects.find(p=>p.id===this.projectId)},
   get listedProjects(){return projectLocations(this.projects);},
-  get selectedProjectLabel(){return this.listedProjects.find(p=>p.id===this.projectId)?.displayName || '仓库总览';},
+  get selectedProjectLabel(){return this.listedProjects.find(p=>p.id===this.projectId)?.displayName || '选择仓库';},
   get selectedAgentOption(){return this.agentOptions.find(option=>option.kind===this.selectedAgent);},
   get s(){return this.sessions[this.projectId]||this.empty},
   get scopeLabel(){
@@ -762,7 +762,7 @@ createIcons({
   inTemplates: true,
   attrs: {'aria-hidden':'true','focusable':'false'},
   icons: {
-    Copy, LayoutGrid, Moon, Sun, ArrowRight, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight,
+    BookOpen, Check, Copy, LayoutGrid, Moon, Sun, ArrowRight, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight,
     ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, FileText, FolderGit2, FolderOpen,
     GitBranch, GitCommitHorizontal, GitCompareArrows, GitGraph, History, Layers,
     ListFilter, MessageSquare, PanelLeft, PanelRight, Plus, RefreshCw, Search,
@@ -771,4 +771,5 @@ createIcons({
 });
 app.setAttribute('@keydown.window.capture','shortcut($event)');
 registerRollingNumbers(Alpine);
+registerSelectionSlide(Alpine);
 Alpine.start();

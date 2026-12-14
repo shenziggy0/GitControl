@@ -48,6 +48,10 @@ export function transitionPanel(element, update) {
 }
 
 export function registerRollingNumbers(Alpine) {
+  const format = new Intl.NumberFormat('zh-CN');
+  const label = value => /^≥?\d+$/.test(value)
+    ? value.replace(/\d+$/, digits => format.format(Number(digits)))
+    : value;
   Alpine.directive('roll', (el, { expression }, { evaluateLater, effect, cleanup }) => {
     const evaluate = evaluateLater(expression);
     const frame = document.createElement('span');
@@ -70,7 +74,7 @@ export function registerRollingNumbers(Alpine) {
       stop();
       const before = previous;
       previous = next;
-      current.textContent = next;
+      current.textContent = label(next);
       if (!/^\d+$/.test(before) || !/^\d+$/.test(next) || !el.getClientRects().length) return;
 
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -81,11 +85,38 @@ export function registerRollingNumbers(Alpine) {
       if (reduced) return;
       const old = document.createElement('span');
       old.setAttribute('aria-hidden','true');
-      old.textContent = before;
+      old.textContent = label(before);
       frame.append(old);
       const exit = old.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY('+(-distance)+'%)' }], options);
       animations.push(exit);
       exit.finished.then(() => old.remove(), () => old.remove());
     }));
+  });
+}
+
+// Use layout coordinates so native scrolling and interrupted transitions never
+// shift the target. The selected button remains the sole source of truth.
+export function registerSelectionSlide(Alpine) {
+  Alpine.directive('slide', (group, _, { cleanup }) => {
+    let selected;
+    const resize = new ResizeObserver(place);
+    function place() {
+      const target = group.querySelector('[aria-current="page"], [aria-selected="true"]');
+      if (target !== selected) {
+        if (selected) resize.unobserve(selected);
+        selected = target;
+        if (selected) resize.observe(selected);
+      }
+      group.toggleAttribute('data-highlight', !!selected && !!selected.offsetWidth);
+      if (!selected?.offsetWidth) return;
+      group.style.setProperty('--slide-width', selected.offsetWidth+'px');
+      group.style.setProperty('--slide-height', selected.offsetHeight+'px');
+      group.style.setProperty('--slide-x', selected.offsetLeft+'px');
+      group.style.setProperty('--slide-y', selected.offsetTop+'px');
+    }
+    resize.observe(group);
+    const changes = new MutationObserver(place);
+    changes.observe(group, { subtree:true, childList:true, attributeFilter:['aria-current','aria-selected'] });
+    cleanup(() => { changes.disconnect(); resize.disconnect(); });
   });
 }

@@ -246,14 +246,6 @@ export function timeline(compactLayout, pageSize = 60) {
         ? (this.s.repo?.branch || (this.s.repo?.head ? '分离 HEAD · '+this.short(this.s.repo.head) : '尚无提交'))
         : this.s.scope.replace(/^(local|remote)\//,'');
     },
-    async copyTimelineOid() {
-      const oid = this.timelineCommit?.sha;
-      if (!oid) return;
-      try {
-        await navigator.clipboard.writeText(oid);
-        this.notice = '已复制完整提交号。';
-      } catch (error) { this.report(error); }
-    },
     timelineCapture() {
       const focused = document.activeElement?.closest('[data-tl-focus], [data-sha]');
       return {

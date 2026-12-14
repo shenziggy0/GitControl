@@ -6,8 +6,8 @@
         <h1>提交时间线</h1>
         <div class="tl-context">
           <span class="tl-branch"><i data-lucide="git-branch"></i><span x-text="timelineScopeLabel()"></span></span>
-          <span aria-hidden="true">·</span><span x-text="history.length+' 次提交'"></span>
-          <span aria-hidden="true">·</span><span x-text="(s.repo?.tags?.length||0)+' 个标签'"></span>
+          <span aria-hidden="true">·</span><span><span x-roll="history.length"></span> 次提交</span>
+          <span aria-hidden="true">·</span><span><span x-roll="s.repo?.tags?.length||0"></span> 个标签</span>
         </div>
       </div>
       <div class="tl-tools" role="group" aria-label="时间线面板">
@@ -47,7 +47,7 @@
         <template x-for="station in timelineRail" :key="station.oid">
           <button class="tl-station" type="button" @click="openTimeline(station.oid)" :title="station.label+' · '+station.oid"
             :aria-label="'定位 '+station.label+' · '+short(station.oid)" :aria-pressed="station.oid===s.focusSha">
-            <i aria-hidden="true"></i><span x-text="station.label"></span>
+            <i aria-hidden="true"></i><span x-text="station.names.length>1 ? station.names[0]+' +'+(station.names.length-1) : station.label"></span>
           </button>
         </template>
       </div>
@@ -85,7 +85,7 @@
       </div>
       <nav class="tl-pages" aria-label="提交记录分页" x-show="timelineVisible.length">
         <span x-text="pageRange"></span>
-        <span class="tl-key-hint" id="timeline-keyboard-help">↑↓ 选记录 · 回车看详情 · → 看引用</span>
+        <span class="tl-key-hint" id="timeline-keyboard-help">↑↓ 选择 · 回车看详情<span> · → 看引用</span></span>
         <button type="button" :disabled="s.page===0" @click="turnPage(-1)" title="上一页" aria-label="上一页"><i data-lucide="chevron-left"></i></button>
         <button type="button" :disabled="s.page+1>=pageCount" @click="turnPage(1)" title="下一页" aria-label="下一页"><i data-lucide="chevron-right"></i></button>
       </nav>
@@ -99,10 +99,24 @@
       </button>
       <div x-show="s.timeline.patch" class="tl-patch"><!-- timeline-diff --></div>
       <div class="tl-detail" x-show="!s.timeline.patch&&timelineCommit">
-        <div class="tl-caption"><h2 tabindex="-1" data-tl-focus="details">提交详情</h2> <button class="tl-copy" type="button" @click="copyTimelineOid()" :title="'复制完整提交号 · '+(timelineCommit?.sha||'')" aria-label="复制完整提交号"><i data-lucide="git-commit-horizontal"></i><code :title="timelineCommit?.sha" x-text="short(timelineCommit?.sha)"></code></button></div>
+        <div class="tl-caption">
+          <h2 tabindex="-1" data-tl-focus="details">提交详情</h2>
+          <button class="tl-copy" type="button" @click="copyText(timelineCommit?.sha)" :aria-busy="copying===timelineCommit?.sha"
+            :class="{'gc-copied':copied===timelineCommit?.sha}" :title="'复制完整提交号 · '+(timelineCommit?.sha||'')" aria-label="复制完整提交号">
+            <span class="gc-copy-icon"><i data-lucide="copy"></i><i data-lucide="check"></i></span>
+            <code :title="timelineCommit?.sha" x-text="short(timelineCommit?.sha)"></code>
+          </button>
+        </div>
         <h3 class="tl-subject" x-text="timelineCommit?.subject"></h3>
         <div class="tl-chips">
-          <template x-for="ref in timelineRefs" :key="ref.kind+'/'+ref.name"><span :title="ref.kind==='local'?'本地分支':ref.kind==='remote'?'云端分支':'标签'" x-text="ref.name" :class="'tl-ref-'+ref.kind"></span></template>
+          <template x-for="ref in timelineRefs" :key="ref.kind+'/'+ref.name">
+            <span :title="ref.kind==='local'?'本地分支':ref.kind==='remote'?'云端分支':'标签'" :class="'tl-ref-'+ref.kind">
+              <i x-show="ref.kind==='local'" data-lucide="git-branch"></i>
+              <i x-show="ref.kind==='remote'" data-lucide="cloud"></i>
+              <i x-show="ref.kind==='tag'" data-lucide="tag"></i>
+              <bdi x-text="ref.name"></bdi>
+            </span>
+          </template>
         </div>
         <dl class="tl-facts">
           <div><dt>作者</dt><dd><i class="tl-avatar" aria-hidden="true" x-text="Array.from(timelineCommit?.author||'?')[0].toUpperCase()"></i><span x-text="timelineCommit?.author"></span></dd></div>
@@ -114,7 +128,7 @@
           </dd></div>
         </dl>
         <p class="tl-compare" x-show="timelineCommit?.parents.includes(' ')">文件差异相对第一父提交</p>
-        <div class="tl-files-heading"><h3>变更文件 <small x-text="s.timeline.detail?.files?.length??''"></small></h3>
+        <div class="tl-files-heading"><h3>变更文件 <small x-roll="s.timeline.detail?.files?.length??''"></small></h3>
           <span class="tl-counts" x-show="timelineTotals.text"><b x-text="'+'+timelineTotals.plus"></b><em x-text="'−'+timelineTotals.minus"></em></span>
         </div>
         <p class="tl-state" role="status" x-show="s.timeline.detail?.pending">正在读取文件…</p>
