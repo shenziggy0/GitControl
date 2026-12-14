@@ -350,7 +350,7 @@ fn execute(p: &Project, ticket: Ticket) -> Result<String> {
         }
         // Ignored files are intentionally absent from git status and its digest.
         // They may appear while fetching or while a reference hook runs.
-        plan::protect_ignored(p, ticket.request.kind, &plan)?;
+        plan::protect_checkout(p, ticket.request.kind, &plan, false)?;
         if let Err(error) = write(p, &plan.args) {
             let hint = git::status(p)
                 .and_then(|s| blocked(p, &s))

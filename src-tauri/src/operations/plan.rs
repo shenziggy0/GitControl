@@ -34,6 +34,22 @@ fn unused(p: &Project, info: &Inventory, name: &str, space: &str) -> Result<()> 
     Ok(())
 }
 
+// Git status can omit these tracked files, even when their contents differ
+// from the index. A stash or checkout may then discard the unrecorded edit.
+fn check_index(p: &Project) -> Result<()> {
+    let entries = run(p, &["ls-files", "-v", "-z"])?;
+    if let Some(entry) = entries.split_terminator('\0').find(|entry| {
+        entry
+            .as_bytes()
+            .first()
+            .is_some_and(|c| *c == b'S' || c.is_ascii_lowercase())
+    }) {
+        let file = entry.get(2..).unwrap_or_default();
+        return Err(format!("文件 {file} 设置了 assume-unchanged 或 skip-worktree，Git 可能漏掉本地改动。已停止操作，请先备份并核对索引设置。"));
+    }
+    Ok(())
+}
+
 pub(super) fn tree_to_remove<'a>(p: &Project, trees: &'a [Tree], target: &str) -> Result<&'a Tree> {
     let tree = trees
         .iter()
@@ -49,17 +65,7 @@ pub(super) fn tree_to_remove<'a>(p: &Project, trees: &'a [Tree], target: &str) -
     {
         return Err("目标不属于这个仓库。".into());
     }
-    // Files marked assume-unchanged or skip-worktree may be hidden from status.
-    if run(&other, &["ls-files", "-v", "-z"])?
-        .split('\0')
-        .any(|v| {
-            v.as_bytes()
-                .first()
-                .is_some_and(|c| *c == b'S' || c.is_ascii_lowercase())
-        })
-    {
-        return Err("工作树含有跳过检查的文件，无法确认本地内容，已阻止移除。".into());
-    }
+    check_index(&other)?;
     let status = git::status(&other)?;
     if !blocked(&other, &status)?.is_empty()
         || status.head.as_ref() != Some(&tree.oid)
@@ -85,10 +91,16 @@ pub(super) fn tree_to_remove<'a>(p: &Project, trees: &'a [Tree], target: &str) -
 
 // Merge strategies can overwrite ignored files even with --no-overwrite-ignore.
 // Include transient paths that can disappear again before the final checkout.
-pub(super) fn protect_ignored(p: &Project, kind: Kind, plan: &Plan) -> Result<()> {
+pub(super) fn protect_checkout(p: &Project, kind: Kind, plan: &Plan, planning: bool) -> Result<()> {
     let Some(oid) = plan.checkout.as_deref() else {
         return Ok(());
     };
+    check_index(p)?;
+    // A pull may refer to an object not on this machine yet. Only the
+    // incoming tree check can wait for the fetch, never the index check.
+    if planning && matches!(kind, Kind::Pull) && check_commit(p, oid).is_err() {
+        return Ok(());
+    }
     let ignored = run(
         p,
         &[
@@ -446,9 +458,6 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
             }
         }
         SaveStash => {
-            if repo.files.is_empty() {
-                return Err("工作区和暂存区没有可保存的改动。".into());
-            }
             plan.checkout = Some(head.to_owned());
             plan.title = "保存到 stash".into();
             plan.detail = format!("在 {current} 保存 {} 组改动后清理工作区和暂存区，包含未跟踪文件，不含忽略文件和子模块内部改动。", repo.files.len());
@@ -564,10 +573,9 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
             }
         }
     }
-    // A pull may refer to an object not on this machine yet. Always repeat
-    // this check after fetching and immediately before the checkout.
-    if !matches!(kind, Pull) || check_commit(p, plan.checkout.as_deref().ok_or(STALE)?).is_ok() {
-        protect_ignored(p, *kind, &plan)?;
+    protect_checkout(p, *kind, &plan, true)?;
+    if matches!(kind, SaveStash) && repo.files.is_empty() {
+        return Err("工作区和暂存区没有可保存的改动。".into());
     }
     Ok(plan)
 }

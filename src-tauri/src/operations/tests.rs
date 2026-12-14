@@ -394,3 +394,74 @@ fn ignored_guard_checks_untracked_stash_parent() {
         "stash copy"
     );
 }
+
+#[test]
+fn skipped_index_guard_stash_preserves_invisible_edits() {
+    let (_dir, p) = repo();
+    commit(&p, "b", "two");
+    run(&p, &["update-index", "--assume-unchanged", "base"]).unwrap();
+    fs::write(p.path.join("base"), "private edit").unwrap();
+    fs::write(p.path.join("b"), "visible edit").unwrap();
+    let result = apply(&p, SaveStash, "", "draft");
+    assert_eq!(
+        fs::read_to_string(p.path.join("base")).unwrap(),
+        "private edit"
+    );
+    assert_eq!(
+        fs::read_to_string(p.path.join("b")).unwrap(),
+        "visible edit"
+    );
+    assert!(result.unwrap_err().contains("assume-unchanged"));
+    assert!(inventory(&p, false).unwrap().stashes.is_empty());
+}
+
+#[test]
+fn skipped_index_guard_rejects_skip_worktree_after_preview() {
+    let (_dir, p) = repo();
+    commit(&p, "b", "two");
+    fs::write(p.path.join("b"), "visible edit").unwrap();
+    let ticket = preview(&p, op(SaveStash, "", "draft")).unwrap();
+    run(&p, &["update-index", "--skip-worktree", "base"]).unwrap();
+    fs::write(p.path.join("base"), "local edit").unwrap();
+    let result = execute(&p, take_ticket(&p, &ticket.token).unwrap());
+    assert!(result.unwrap_err().contains("skip-worktree"));
+    assert_eq!(
+        fs::read_to_string(p.path.join("base")).unwrap(),
+        "local edit"
+    );
+    assert_eq!(
+        fs::read_to_string(p.path.join("b")).unwrap(),
+        "visible edit"
+    );
+    assert!(inventory(&p, false).unwrap().stashes.is_empty());
+}
+
+#[test]
+fn skipped_index_guard_detects_flag_added_by_checkpoint_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, p) = repo();
+    run(&p, &["switch", "-c", "feature"]).unwrap();
+    commit(&p, "base", "feature");
+    run(&p, &["switch", "main"]).unwrap();
+    let hooks = p.path.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    fs::write(
+        &hook,
+        r#"#!/bin/sh
+if [ "$1" = committed ] && grep -q 'refs/gitcontrol/restore/'; then
+    git -c core.hooksPath=/dev/null update-index --assume-unchanged base
+    printf private >base
+fi
+exit 0
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    run(&p, &["config", "core.hooksPath", hooks.to_str().unwrap()]).unwrap();
+    assert!(apply(&p, Switch, "feature", "")
+        .unwrap_err()
+        .contains("assume-unchanged"));
+    assert_eq!(fs::read_to_string(p.path.join("base")).unwrap(), "private");
+    assert_eq!(git::status(&p).unwrap().branch.as_deref(), Some("main"));
+}
