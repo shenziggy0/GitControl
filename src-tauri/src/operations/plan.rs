@@ -83,9 +83,12 @@ pub(super) fn tree_to_remove<'a>(p: &Project, trees: &'a [Tree], target: &str) -
     Ok(tree)
 }
 
-// Rebase and cherry-pick do not expose switch's --no-overwrite-ignore.
-// An ignored file or directory must not become tracked by a checkout.
-fn protect_ignored(p: &Project, oid: &str) -> Result<()> {
+// Merge strategies can overwrite ignored files even with --no-overwrite-ignore.
+// Include transient paths that can disappear again before the final checkout.
+pub(super) fn protect_ignored(p: &Project, kind: Kind, plan: &Plan) -> Result<()> {
+    let Some(oid) = plan.checkout.as_deref() else {
+        return Ok(());
+    };
     let ignored = run(
         p,
         &[
@@ -109,18 +112,60 @@ fn protect_ignored(p: &Project, oid: &str) -> Result<()> {
         }
         files.insert(path);
     }
-    let incoming = run(p, &["ls-tree", "-r", "-z", "--name-only", oid])?;
-    for path in incoming.split_terminator('\0') {
-        let path = path.to_lowercase();
-        if files.contains(&path)
-            || dirs.contains(&path)
-            || path
-                .match_indices('/')
-                .any(|(i, _)| files.contains(&path[..i]))
-        {
-            return Err(format!(
-                "目标版本可能覆盖被忽略的本地文件，请先备份并移走对应文件（{path}）。"
-            ));
+    let check = |paths: String| -> Result<()> {
+        for path in paths.split_terminator('\0') {
+            let path = path.to_lowercase();
+            if files.contains(&path)
+                || dirs.contains(&path)
+                || path
+                    .match_indices('/')
+                    .any(|(i, _)| files.contains(&path[..i]))
+            {
+                return Err(format!(
+                    "操作可能覆盖被忽略的本地文件，请先备份并移走对应文件（{path}）。"
+                ));
+            }
+        }
+        Ok(())
+    };
+    let check_tree = |tree: &str| check(run(p, &["ls-tree", "-r", "-z", "--name-only", tree])?);
+    check_tree(oid)?;
+    if matches!(kind, Kind::Rebase) {
+        let from = &plan.backup.as_ref().ok_or(STALE)?.oid;
+        check(run(
+            p,
+            &[
+                "log",
+                "--format=",
+                "--no-show-signature",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--no-merges",
+                "--root",
+                &format!("{oid}..{from}"),
+                "--",
+            ],
+        )?)?;
+    }
+    if matches!(kind, Kind::ApplyStash | Kind::RecoverStash) {
+        // Stash parents after the base contain the index and optional untracked files.
+        let parents = run(
+            p,
+            &[
+                "show",
+                "--no-patch",
+                "--no-show-signature",
+                "--format=%P",
+                oid,
+                "--",
+            ],
+        )?;
+        for parent in parents.split_whitespace().skip(1) {
+            if !git::valid_oid(parent) {
+                return Err(STALE.into());
+            }
+            check_tree(parent)?;
         }
     }
     Ok(())
@@ -191,6 +236,7 @@ fn remote_plan(
         } else {
             "获取后检查历史，无法快进时保留本地分支原位。".into()
         };
+        plan.checkout = Some(oid.to_owned());
         plan.title = "仅快进拉取".into();
         plan.detail = format!(
             "获取 {remote}/{suffix}（{}）并更新 {} 的工作区。{effect}",
@@ -292,6 +338,7 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
             }
             match kind {
                 Switch => {
+                    plan.checkout = Some(oid.clone());
                     plan.title = format!("切换到 {target}");
                     plan.detail =
                         format!("从 {current} 切换到 {}，更新暂存区和工作区。", &oid[..10]);
@@ -369,6 +416,7 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
             if counts[1] == 0 {
                 return Err("当前分支已包含目标提交。".into());
             }
+            plan.checkout = Some(oid.clone());
             let incoming = format!("{}（{}）", source.name, &oid[..10]);
             if matches!(kind, Merge) {
                 plan.title = format!("合并到 {branch}");
@@ -386,16 +434,22 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
                     oid,
                 ]);
             } else {
-                protect_ignored(p, oid)?;
                 plan.title = format!("变基 {branch}");
                 plan.detail = format!("以 {incoming} 为基底，重放本地最多 {} 次提交，提交号可能改变，默认不保留合并结构。已共享的分支请谨慎操作。", counts[0]);
-                plan.args = args(&["rebase", "--no-autostash", "--no-rebase-merges", oid]);
+                plan.args = args(&[
+                    "rebase",
+                    "--no-autostash",
+                    "--no-rebase-merges",
+                    "--no-fork-point",
+                    oid,
+                ]);
             }
         }
         SaveStash => {
             if repo.files.is_empty() {
                 return Err("工作区和暂存区没有可保存的改动。".into());
             }
+            plan.checkout = Some(head.to_owned());
             plan.title = "保存到 stash".into();
             plan.detail = format!("在 {current} 保存 {} 组改动后清理工作区和暂存区，包含未跟踪文件，不含忽略文件和子模块内部改动。", repo.files.len());
             let paths = repo
@@ -440,7 +494,7 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
                 plan.backup = save("stash", &entry.oid, "stash 内容");
                 plan.args = args(&["stash", "drop", target]);
             } else {
-                protect_ignored(p, &entry.oid)?;
+                plan.checkout = Some(entry.oid.clone());
                 plan.title = "应用 stash".into();
                 plan.detail = format!("将「{}」{} 的内容和暂存状态恢复到 {current}，保留原记录。遇到冲突时请手动解决。", entry.label, &entry.oid[..10]);
                 plan.args = args(&["stash", "apply", "--index", &entry.oid]);
@@ -456,7 +510,7 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
         Pick => {
             check_commit(p, target)?;
             let commit = git::commit_summary(p, target)?;
-            protect_ignored(p, target)?;
+            plan.checkout = Some(target.clone());
             if commit.parents.split_whitespace().count() > 1 {
                 return Err("拣选合并提交需要指定父提交，请在项目终端操作。".into());
             }
@@ -509,6 +563,11 @@ pub(super) fn build(p: &Project, request: &Operation) -> Result<Plan> {
                 ]);
             }
         }
+    }
+    // A pull may refer to an object not on this machine yet. Always repeat
+    // this check after fetching and immediately before the checkout.
+    if !matches!(kind, Pull) || check_commit(p, plan.checkout.as_deref().ok_or(STALE)?).is_ok() {
+        protect_ignored(p, *kind, &plan)?;
     }
     Ok(plan)
 }

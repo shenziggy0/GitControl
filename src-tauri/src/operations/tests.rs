@@ -285,3 +285,112 @@ fn checkout_after_plan_recheck_prevents_undo() {
     assert_eq!(oid(&p, "refs/heads/other"), head);
     assert_eq!(oid(&p, "refs/heads/main"), head);
 }
+
+fn ignored_file(p: &Project) {
+    fs::write(p.path.join(".git/info/exclude"), "local.env\n").unwrap();
+    fs::write(p.path.join("local.env"), "private").unwrap();
+}
+
+fn assert_ignored_survives(p: &Project, kind: Kind, target: &str) {
+    let before = oid(p, "HEAD");
+    let result = apply(p, kind, target, "");
+    assert_eq!(
+        fs::read_to_string(p.path.join("local.env")).ok().as_deref(),
+        Some("private")
+    );
+    assert!(result.unwrap_err().contains("忽略"));
+    assert_eq!(oid(p, "HEAD"), before);
+}
+
+#[test]
+fn ignored_guard_diverged_merge() {
+    let (_dir, p) = repo();
+    run(&p, &["switch", "-c", "feature"]).unwrap();
+    commit(&p, "local.env", "tracked");
+    run(&p, &["switch", "main"]).unwrap();
+    commit(&p, "other", "main");
+    ignored_file(&p);
+    assert_ignored_survives(&p, Merge, "refs/heads/feature");
+}
+
+#[test]
+fn ignored_guard_rebase_intermediate_path() {
+    let (_dir, p) = repo();
+    run(&p, &["switch", "-c", "feature"]).unwrap();
+    commit(&p, "other", "feature");
+    run(&p, &["switch", "main"]).unwrap();
+    commit(&p, "local.env", "tracked");
+    run(&p, &["rm", "local.env"]).unwrap();
+    run(&p, &["commit", "-m", "remove local"]).unwrap();
+    ignored_file(&p);
+    assert_ignored_survives(&p, Rebase, "refs/heads/feature");
+}
+
+#[test]
+fn ignored_guard_staged_deletion_stash() {
+    let (_dir, p) = repo();
+    commit(&p, "local.env", "tracked");
+    run(&p, &["rm", "local.env"]).unwrap();
+    ignored_file(&p);
+    assert_ignored_survives(&p, SaveStash, "");
+    assert!(inventory(&p, false).unwrap().stashes.is_empty());
+    assert_eq!(
+        run(&p, &["diff", "--cached", "--name-status"]).unwrap(),
+        "D\tlocal.env"
+    );
+}
+
+#[test]
+fn ignored_guard_rechecks_after_checkpoint_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, p) = repo();
+    run(&p, &["switch", "-c", "feature"]).unwrap();
+    commit(&p, "local.env", "tracked");
+    run(&p, &["switch", "main"]).unwrap();
+    commit(&p, "other", "main");
+    fs::write(p.path.join(".git/info/exclude"), "local.env\n").unwrap();
+    let hooks = p.path.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    fs::write(&hook, "#!/bin/sh\nif [ \"$1\" = committed ] && grep -q 'refs/gitcontrol/restore/'; then printf private >local.env; fi\nexit 0\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    run(&p, &["config", "core.hooksPath", hooks.to_str().unwrap()]).unwrap();
+    assert!(!p.path.join("local.env").exists());
+    assert_ignored_survives(&p, Merge, "refs/heads/feature");
+}
+
+#[test]
+fn ignored_guard_rechecks_unknown_remote_tree_after_fetch() {
+    let (dir, p) = repo();
+    let other = init(dir.path().join("remote"));
+    run(
+        &p,
+        &["remote", "add", "origin", other.path.to_str().unwrap()],
+    )
+    .unwrap();
+    run(
+        &other,
+        &["pull", "--ff-only", p.path.to_str().unwrap(), "main"],
+    )
+    .unwrap();
+    run(&p, &["fetch", "origin"]).unwrap();
+    run(&p, &["branch", "--set-upstream-to=origin/main", "main"]).unwrap();
+    let incoming = commit(&other, "local.env", "tracked");
+    ignored_file(&p);
+    assert!(run(&p, &["cat-file", "-e", &incoming]).is_err());
+    assert_ignored_survives(&p, Pull, "");
+    assert_eq!(oid(&p, "origin/main"), incoming);
+}
+
+#[test]
+fn ignored_guard_checks_untracked_stash_parent() {
+    let (_dir, p) = repo();
+    fs::write(p.path.join("local.env"), "stash copy").unwrap();
+    apply(&p, SaveStash, "", "before ignore").unwrap();
+    ignored_file(&p);
+    assert_ignored_survives(&p, ApplyStash, "stash@{0}");
+    assert_eq!(
+        run(&p, &["show", "stash@{0}^3:local.env"]).unwrap(),
+        "stash copy"
+    );
+}

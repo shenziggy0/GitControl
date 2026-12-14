@@ -6,7 +6,7 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
 .gc-operations .op-toolbar { justify-content: space-between; color: var(--secondary); }
-.gc-operations .op-toolbar strong { color: var(--ink); font-size: 15px; }
+.gc-operations .op-toolbar strong { color: var(--ink); font-size: 14px; }
 .gc-operations .op-tabs { border-bottom: 1px solid var(--line); margin: 12px 0 16px; gap: 3px; }
 .gc-operations .op-tabs button {
   color: var(--secondary); padding: 9px 12px; border-bottom: 2px solid transparent;
@@ -43,12 +43,12 @@
 .gc-operations .op-confirm .op-actions { margin-top: 16px; justify-content: flex-end; }
 .gc-operations .op-confirm .op-destructive { color: var(--red); background: var(--red-well); border: 1px solid currentColor; }
 .gc-operations .op-confirm .op-destructive:hover:enabled { color: var(--red-well); background: var(--red); }
-.gc-operations h2 { font: 600 16px/1.4 var(--sans); }
+.gc-operations h2 { font: 600 18px/1.4 var(--sans); }
 .gc-operations :is(.op-row, .op-note) + h2 { margin-top: 22px; }
 .gc-operations .op-row { width: 100%; text-align: left; padding: 10px 6px; gap: 6px 12px; min-height: 38px; }
 .gc-operations .op-row + .op-row { border-top: 1px solid var(--line); }
 .gc-operations button.op-row { color: var(--link); }
-.gc-operations .op-row small { color: var(--muted); font-size: 12px; }
+.gc-operations .op-row small { color: var(--muted); font-size: 13px; }
 .gc-operations .op-row span { flex: 1 1 200px; min-width: 0; }
 .gc-operations div.op-row { -webkit-user-select: text; user-select: text; }
 @container (max-width: 520px) {

@@ -45,7 +45,7 @@
           <span x-text="opAction.name"></span>
           <input x-model="s.ops.name" :disabled="!opAction.name" :required="!!opAction.name && s.ops.kind!=='saveStash'" maxlength="200" autocomplete="off" spellcheck="false">
         </label>
-        <button class="primary" type="submit" x-ref="operationSubmit" :disabled="!!s.ops.busy || (opAction.select && !s.ops.target)">预览影响</button>
+        <button class="primary" type="submit" x-ref="operationSubmit" :disabled="!!s.ops.busy || (!!opAction.select && !s.ops.target)">预览影响</button>
       </fieldset>
     </form>
     <div class="op-confirm" tabindex="-1" x-ref="operationPreview" x-show="s.ops.preview" aria-label="确认操作">
