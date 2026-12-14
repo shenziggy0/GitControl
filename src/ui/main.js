@@ -2,7 +2,7 @@ import Alpine from 'alpinejs';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
-  BookOpen, Check, Copy, LayoutGrid, Moon, Sun, ArrowRight, createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
+  Star, Pin, Ellipsis, Wrench, BookOpen, Check, Copy, LayoutGrid, Moon, Sun, ArrowRight, createIcons, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff,
   FileText, FolderGit2, FolderOpen, GitBranch, GitCommitHorizontal, GitCompareArrows,
   GitGraph, History, Layers, ListFilter, MessageSquare, PanelLeft, PanelRight,
@@ -10,6 +10,15 @@ import {
 } from 'lucide';
 import template from './workspace.html?raw';
 import libraryTemplate from './library.html?raw';
+import { dashboard } from './dashboard.js';
+import { operations, operationsSession } from './operations.js';
+import { revisions, revisionSession } from './revisions.js';
+import { analysis } from './analysis.js';
+import dashboardTemplate from './dashboard.html?raw';
+import operationsTemplate from './operations.html?raw';
+import revisionsTemplate from './revisions.html?raw';
+import revisionPatch from './revision-patch.html?raw';
+import analysisTemplate from './analysis.html?raw';
 import { library } from './library.js';
 import { projectLocations, workspaceSearchHits } from './project-locations.js';
 import { beginComparison, unchangedSelection, isChangeSelected } from './repository-state.js';
@@ -32,6 +41,8 @@ import './workstation.css';
 import './library.css';
 import './timeline.css';
 import './review.css';
+import './operations.css';
+import './workspace-v1.css';
 
 const PAGE_SIZE = 60;
 let selectionQueue = Promise.resolve();
@@ -52,7 +63,7 @@ function session() {
     repo:null, discovery:null, remotes:{}, counts:{}, comparisonKey:null, comparisonError:'', error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, remoteGeneration:0, dirty:false, remoteDirty:false,
     all:[], revision:0, graphBusy:false, historyKey:null,
     scope:'all', page:0, focusSha:null, focusSerial:0,
-    ...workbenchSession(), ...timelineSession(), ...reviewSession(), ...portfolioSession()
+    ...workbenchSession(), ...timelineSession(), ...reviewSession(), ...portfolioSession(), ...operationsSession(), ...revisionSession()
   };
 }
 
@@ -105,7 +116,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     if (scope==='all') label='所有分支';
     return this.browsingOtherScope ? '浏览 '+label : label;
   },
-  get toolTitle(){return {branches:'分支与远端位置',snapshots:'工作树快照',chat:'Agent 问答',sync:'同步预览'}[this.s.tool]||'';},
+  get toolTitle(){return {operations:'Git 操作',fileHistory:'文件历史',compare:'版本对比',github:'GitHub',branches:'分支与远端位置',snapshots:'工作树快照',chat:'Agent 问答',sync:'同步预览'}[this.s.tool]||'';},
   get cloudStatus(){
     if (!this.s.repo?.remotes.length) return '仅本地';
     if (this.remoteChecks.some(r=>r.error || r.history_error)) return '远端核对异常';
@@ -200,9 +211,10 @@ Alpine.data('workspace',()=>Object.defineProperties({
       });
       const config=await invoke('project_list');
       this.projects=config.projects;
+      void this.initDashboard().catch(error=>this.report(error));
       void this.discoverAgents();
       const id=config.selected||this.projects[0]?.id;
-      if(id)await this.selectProject(id);
+      if(id)await this.selectProject(id,true,this.projects.length>1);
     } catch(error){this.report(error);}
     finally {this.loadingProjects=false;}
   },
@@ -229,9 +241,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     s.tool=name;
     return this.$nextTick(()=>{
       if (this.s!==s || s.mode!=='tools' || s.tool!==name) return;
-      const input=this.$refs.agentInput;
-      const target=name==='chat' && input?.getClientRects().length ? input : document.getElementById('gc-tool-heading');
-      target?.focus({preventScroll:true});
+      document.getElementById('gc-tool-heading')?.focus({preventScroll:true});
     });
   },
   leaveTool(){
@@ -268,7 +278,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     this.removalHistory=this.removalHistory.filter(item=>item.id!==project.id);
     if (!this.projects.some(item=>item.id===project.id)) this.projects.push(project);
   },
-  async selectProject(id,focusTerminal=true){
+  async selectProject(id,focusTerminal=true,startAtLibrary=false){
     if (this.projectId && this.s.mode==='history' && this.active) this.saveTimelinePosition();
     if (this.projectId && this.s.mode==='review') this.saveReviewPosition();
     this.menu=false;
@@ -279,7 +289,8 @@ Alpine.data('workspace',()=>Object.defineProperties({
     // The new shell is fitted after its dock has taken its final dimensions.
     if (this.projectId!==id) showTerminal(null,false,document.getElementById('gc-project-terminals'));
     this.projectId=id;
-    if (this.s.mode==='library') this.s.mode='history';
+    if(startAtLibrary)this.s.mode='library';
+    else if (this.s.mode==='library') this.s.mode='history';
     if(this.active && this.s.mode==='history')this.restoreTimelinePosition();
     if(this.active && this.s.mode==='review')this.restoreReviewScroll();
     this.$nextTick(()=>this.syncTerminal(focusTerminal));
@@ -328,6 +339,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
   },
   removalBlocker(id){
     const state=this.sessions[id];
+    if (state?.ops?.busy==='apply'||state?.fileLog?.saving) return '正在更新仓库，请稍后移除。';
     if (state?.commitBusy) return '正在处理提交，请等待操作完成。';
     if (state?.running) return 'Agent 任务正在运行，请等待完成或先停止任务。';
     if (state?.sync?.busy) return '正在推送，请等待推送与核对完成。';
@@ -437,6 +449,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
       const sameVersion=!s.repo || (s.repo.branch===repository.branch && s.repo.head===repository.head);
       s.repo=repository;
+      if (!sameVersion || this.cards[id]?.status?.files!==new Set(repository.files.map(file=>file.path)).size) this.scheduleCards();
       const selected=sameVersion ? unchangedSelection(s.selected,repository.files) : [];
       if (!s.commitBusy && selected.length!==s.selected.length) s.commitError='部分已选改动发生变化，请查看差异后重新选择。';
       s.selected=selected;
@@ -483,7 +496,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
         if (this.sessions[id]!==s) return;
         this.updateGraph(id);
       } while (s.remoteDirty && s.repo?.kind==='git');
-    } finally {s.refreshingRemote=false;}
+    } finally {s.refreshingRemote=false; if(this.atLibrary)this.scheduleCards();}
   },
   async updateGraph(id){
     const s=this.sessions[id], repo=s?.repo;
@@ -629,14 +642,13 @@ Alpine.data('workspace',()=>Object.defineProperties({
   openChat(){
     if (!this.project) return;
     const s=this.s;
-    if (s.mode==='tools' && s.tool==='chat') return;
-    s.chatCommit=s.mode==='history' && this.active ? s.timeline.detail?.commit?.sha ?? null : null;
-    const opened=this.openTool('chat');
+    if(!s.chatOpen)s.chatCommit=s.mode==='history'&&this.active?s.timeline.detail?.commit?.sha??null:null;
+    s.chatOpen=true;
     void this.discoverAgents();
-    return opened;
+    return this.$nextTick(()=>{if(this.s===s)this.$refs.agentInput.focus({preventScroll:true});});
   },
   toggleChat(){
-    if (this.s.mode==='tools' && this.s.tool==='chat') this.leaveTool();
+    if(this.s.chatOpen){this.s.chatOpen=false;this.$refs.editor.focus({preventScroll:true});}
     else this.openChat();
   },
   toggleTerminal(){
@@ -719,12 +731,13 @@ Alpine.data('workspace',()=>Object.defineProperties({
     else this.$refs.agentInput.focus({preventScroll:true});
   },
   scrollChat(){this.$nextTick(()=>{const area=this.$refs.messages;if(area)area.scrollTop=area.scrollHeight;});},
-  async ask(question,purpose=null){
+  async ask(question,purpose=null,analysisTask=null){
     const text=question.trim(), id=this.projectId, s=this.s;
     if(!text||!id||s.running||this.switchingAgent)return;
     const requestId=crypto.randomUUID(), events=new Channel();
-    s.draft='';s.running=requestId;
-    s.messages.push({id:requestId+':user',who:'你',text},{id:requestId+':assistant',who:'Agent',text:'',markdown:'',question:text});
+    if(!analysisTask)s.draft='';
+    s.running=requestId;
+    s.messages.push({id:requestId+':user',who:'你',text:analysisTask?.label||text},{id:requestId+':assistant',who:'Agent',text:'',markdown:'',question:analysisTask?.label||text,analysis:!!analysisTask,links:[]});
     const answer=s.messages.at(-1);
     events.onmessage=event=>{
       if(event.kind==='started')answer.who=event.agent;
@@ -738,13 +751,21 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
       if(this.projectId===id)this.scrollChat();
     };
-    try {await invoke('agent_send',{projectId:id,requestId,question:text,selected:s.selected,commitOid:s.chatCommit,purpose,events});}
+    try {await invoke('agent_send',{projectId:id,requestId,question:text,selected:analysisTask?[]:s.selected,commitOid:analysisTask?null:s.chatCommit,purpose,events});}
     catch(error){answer.text=String(error);}
-    finally{s.running=null;if(this.projectId===id)this.scrollChat();}
+    finally{
+      if(analysisTask?.files.length)answer.links=this.reviewLinks(answer.markdown,analysisTask.files);
+      s.running=null;
+      if(this.projectId===id)this.scrollChat();
+    }
   },
   async cancel(){if(this.s.running)try{await invoke('agent_cancel',{projectId:this.projectId,requestId:this.s.running});}catch(error){this.report(error);}}
 }, {
   ...Object.getOwnPropertyDescriptors(library),
+  ...Object.getOwnPropertyDescriptors(dashboard()),
+  ...Object.getOwnPropertyDescriptors(operations()),
+  ...Object.getOwnPropertyDescriptors(revisions()),
+  ...Object.getOwnPropertyDescriptors(analysis),
   ...Object.getOwnPropertyDescriptors(workbench(compactLayout)),
   ...Object.getOwnPropertyDescriptors(timeline(compactLayout, PAGE_SIZE)),
   ...Object.getOwnPropertyDescriptors(review()),
@@ -753,7 +774,12 @@ Alpine.data('workspace',()=>Object.defineProperties({
 
 const app = document.querySelector('#app');
 app.innerHTML = template
-  .replace('<!-- library -->', () => libraryTemplate)
+  .replace('<!-- library -->', () => libraryTemplate.replace('<!-- dashboard -->',()=>dashboardTemplate))
+  .replace('<!-- operations -->', () => operationsTemplate)
+  .replace('<!-- analysis -->', () => analysisTemplate)
+  .replace('<!-- revisions -->', () => revisionsTemplate
+    .replace('<!-- comparison-patch -->',()=>revisionPatch.replaceAll('PATCH_SOURCE','s.comparison.patch'))
+    .replace('<!-- historical-patch -->',()=>revisionPatch.replaceAll('PATCH_SOURCE','s.fileLog.detail.patch')))
   .replace('<!-- timeline -->', () => timelineTemplate.replace('<!-- timeline-diff -->', () => diffTemplate.replaceAll('DIFF_DETAIL','s.timeline.patch')))
   .replace('<!-- review -->', () => reviewTemplate)
   .replace('<!-- portfolio -->', () => portfolioTemplate);
@@ -762,7 +788,7 @@ createIcons({
   inTemplates: true,
   attrs: {'aria-hidden':'true','focusable':'false'},
   icons: {
-    BookOpen, Check, Copy, LayoutGrid, Moon, Sun, ArrowRight, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight,
+    Star, Pin, Ellipsis, Wrench, BookOpen, Check, Copy, LayoutGrid, Moon, Sun, ArrowRight, ArrowDownToLine, ArrowLeft, ArrowUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight,
     ChevronUp, CircleCheck, Cloud, CornerDownLeft, FileDiff, FileText, FolderGit2, FolderOpen,
     GitBranch, GitCommitHorizontal, GitCompareArrows, GitGraph, History, Layers,
     ListFilter, MessageSquare, PanelLeft, PanelRight, Plus, RefreshCw, Search,

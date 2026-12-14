@@ -2,6 +2,7 @@
   <div class="diff-head">
     <div><h2 x-text="DIFF_DETAIL?.title"></h2><p class="authorline" x-text="DIFF_DETAIL?.label"></p></div>
     <div class="inline-actions">
+      <button class="prompt" @click="openFileHistory(DIFF_DETAIL.file.path,timelineCommit.sha)">文件历史</button>
       <button class="prompt" x-show="DIFF_DETAIL?.patch" @click="DIFF_DETAIL.raw=!DIFF_DETAIL.raw" x-text="DIFF_DETAIL?.raw?'易读差异':'原始补丁'"></button>
     </div>
   </div>

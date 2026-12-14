@@ -11,9 +11,13 @@
     <div class="gc-side-tools">
       <h2 class="gc-library-label">仓库工具</h2>
       <nav x-slide class="gc-switch" aria-label="仓库工具">
+        <button @click="navigateTo('operations')" :aria-current="s.mode==='tools' && s.tool==='operations'?'page':false"><i data-lucide="wrench"></i><span>Git 操作</span></button>
+        <button @click="navigateTo('compare')" :aria-current="s.mode==='tools' && s.tool==='compare'?'page':false"><i data-lucide="git-compare-arrows"></i><span>版本对比</span></button>
+        <button @click="navigateTo('fileHistory')" :aria-current="s.mode==='tools' && s.tool==='fileHistory'?'page':false"><i data-lucide="file-text"></i><span>文件历史</span></button>
+        <button @click="navigateTo('github')" :aria-current="s.mode==='tools' && s.tool==='github'?'page':false"><i data-lucide="cloud"></i><span>GitHub</span></button>
         <button @click="navigateTo('branches')" :aria-current="s.mode==='tools' && s.tool==='branches'?'page':false"><i data-lucide="git-branch"></i><span>分支与远端</span></button>
         <button @click="navigateTo('snapshots')" :aria-current="s.mode==='tools' && s.tool==='snapshots'?'page':false"><i data-lucide="history"></i><span>工作树快照</span></button>
-        <button @click="navigateTo('chat')" :aria-current="s.mode==='tools' && s.tool==='chat'?'page':false"><i data-lucide="message-square"></i><span>Agent 问答</span></button>
+        <button @click="navigateTo('chat')" :aria-pressed="s.chatOpen"><i data-lucide="message-square"></i><span>Agent 问答</span></button>
         <button @click="navigateTo('terminal')" :aria-pressed="s.term"><i data-lucide="square-terminal"></i><span>项目终端</span></button>
       </nav>
     </div>
@@ -48,6 +52,10 @@
       <button class="gc-lift" x-ref="more" aria-label="仓库菜单" title="仓库菜单" :aria-expanded="menu" @click="menu=!menu"><i data-lucide="settings-2"></i></button>
       <div class="gc-menu" x-show="menu" x-cloak>
         <button :disabled="!project" @click="menu=false;refresh(projectId,true)"><i data-lucide="refresh-cw"></i>刷新仓库状态</button>
+        <button :disabled="!active" @click="navigateTo('operations')"><i data-lucide="wrench"></i>Git 操作</button>
+        <button :disabled="!active" @click="navigateTo('compare')"><i data-lucide="git-compare-arrows"></i>版本对比</button>
+        <button :disabled="!active" @click="navigateTo('fileHistory')"><i data-lucide="file-text"></i>文件历史</button>
+        <button :disabled="!active" @click="navigateTo('github')"><i data-lucide="cloud"></i>GitHub</button>
         <button :disabled="!active" @click="menu=false;openTool('branches')"><i data-lucide="git-branch"></i>分支与远端位置</button>
         <button :disabled="!active" @click="menu=false;openSync(true)" :title="active?pushLabel+' · '+pushStatus.hint:''"><i data-lucide="arrow-up-from-line"></i>推送预览<span class="gc-menu-value" x-show="active"><span class="gc-push-branch" x-show="pushBranchLabel" x-text="pushBranchLabel"></span> <span class="gc-push-state" x-text="pushStatus.label"></span></span></button>
         <button :disabled="!active" @click="menu=false;openSync(false)"><i data-lucide="arrow-down-to-line"></i>核对待拉取提交</button>
@@ -55,12 +63,15 @@
         <button :disabled="!project" @click="menu=false;openChat()"><i data-lucide="message-square"></i>Agent 问答</button>
         <button :disabled="!project" @click="menu=false;toggleTerminal()"><i data-lucide="square-terminal"></i>切换终端</button>
         <button type="button" @click="openWorkspaceGuide()"><i data-lucide="file-text"></i>工作流指南</button>
+        <label x-show="desktopApp">全局搜索 ⌥⌘G<input type="checkbox" :checked="globalSearch" @change="setGlobalSearch($el.checked).then(()=>$el.checked=globalSearch)"></label>
         <label>窗口外观<select aria-label="窗口外观" :value="appearance" @change="setAppearance($event.target.value)"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
       </div>
     </div>
   </div>
 </header>
 <main id="gc-workspace" class="gc-workspace" x-ref="editor" tabindex="-1">
+  <div class="gc-split" :class="{'with-chat':s.chatOpen}">
+  <div class="gc-stage">
   <div class="gc-workview" :hidden="!active || s.mode!=='history'"><!-- timeline --></div>
   <div class="gc-workview" :hidden="!active || s.mode!=='review'"><!-- review --></div>
   <div class="gc-workview" :hidden="s.repo?.kind!=='folder' || s.mode!=='history'"><!-- portfolio --></div>
@@ -72,7 +83,9 @@
   </div>
   <div class="gc-tools-page" :hidden="s.mode!=='tools'">
     <div class="gc-toolhead"><button class="prompt" @click="leaveTool()"><i data-lucide="arrow-left"></i>返回</button><h1 id="gc-tool-heading" tabindex="-1" x-text="toolTitle"></h1></div>
-    <div class="gc-toolbody" :hidden="s.tool==='chat'">
+    <!-- operations -->
+    <!-- revisions -->
+    <div class="gc-toolbody" :hidden="!['sync','branches','snapshots'].includes(s.tool)">
         <section class="compare workbench-panel" x-show="s.tool==='sync' && s.sync" x-ref="syncPanel" aria-label="同步详情">
           <div class="caption"><h2 x-text="s.sync?.pushing?'待推送提交':'待拉取提交'"></h2><button class="prompt" :disabled="!!(s.sync?.busy)" @click="leaveTool()">关闭</button></div>
           <p class="authorline" role="status" x-show="s.sync?.pending||s.sync?.success" x-text="s.sync?.success||'正在核对实际远端…'"></p>
@@ -138,7 +151,9 @@
           <template x-for="r in stale" :key="r.name"><div><span x-text="r.name"></span><code x-text="short(r.oid)"></code></div></template></details>
         </section>
     </div>
-    <section class="chatpane" aria-label="Agent 问答" :hidden="s.tool!=='chat'"><div class="chathead">
+  </div>
+  </div>
+    <section class="chatpane" aria-label="Agent 问答" :hidden="!s.chatOpen" @keydown.escape="toggleChat()"><div class="chathead">
       <h2><i data-lucide="folder-git-2"></i><span x-text="project?.name"></span></h2>
       <div>
         <select class="agent-choice" x-ref="agentChoice" aria-label="选择 Agent" :disabled="scanningAgents||switchingAgent||!agentOptions.length" @change="chooseAgent($event)">
@@ -154,6 +169,11 @@
           <small x-show="m.who!=='你'" x-text="m.who"></small>
           <template x-if="m.markdown"><div class="agent-markdown" x-html="renderAgentMarkdown(m.markdown)"></div></template>
           <p x-show="!m.markdown||m.text" x-text="m.text||'正在回答…'"></p>
+          <template x-for="link in m.links||[]"><button class="prompt review-jump" @click="jumpToReview(link)" x-text="link.file.path+':'+link.line"></button></template>
+          <div class="inline-actions" x-show="m.analysis && m.markdown && !s.running">
+            <button class="prompt" @click="copyText(m.markdown)" x-text="copied===m.markdown?'已复制':'复制'"></button>
+            <button class="prompt" @click="exportMarkdown(m.markdown)" :disabled="exporting">导出 Markdown</button>
+          </div>
           <button type="button" class="prompt agent-login-button" x-show="m.authRequired&&selectedAgent==='antigravity'" :disabled="!!s.running" @click="openAgentLogin(m)">登录 Antigravity</button>
         </div>
       </template></div>
@@ -260,3 +280,5 @@
     </div>
   </section>
 </dialog>
+
+<!-- analysis -->

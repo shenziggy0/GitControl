@@ -286,6 +286,8 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChildSummary {
+    pub kind: String,
+    pub head: Option<String>,
     pub branch: Option<String>,
     pub files: usize,
     pub ahead: Option<u32>,
@@ -309,6 +311,8 @@ pub fn child_summary(
         .collect::<HashSet<_>>()
         .len();
     let mut summary = ChildSummary {
+        kind: state.kind,
+        head: state.head,
         branch: state.branch,
         files,
         ahead: None,
@@ -316,9 +320,13 @@ pub fn child_summary(
         source: "unknown",
     };
     if let Some(branch) = branch.filter(|b| !b.upstream.is_empty()) {
-        let cached = remote_identity(p, &branch.remote)
-            .ok()
-            .and_then(|id| cached.get(&format!("{}/{}/{id}", p.id, branch.remote)));
+        // A tracking branch is not evidence about an alternate push target.
+        let push = sync_url(p, branch, true).map(|url| url_identity(&url));
+        let Ok(id) = push else { return Ok(summary) };
+        if remote_identity(p, &branch.remote).as_ref() != Ok(&id) {
+            return Ok(summary);
+        }
+        let cached = cached.get(&format!("{}/{}/{id}", p.id, branch.remote));
         let verified = cached
             .filter(|r| r.timestamp > 0 && r.error.is_none() && r.name == branch.remote)
             .and_then(|remote| {

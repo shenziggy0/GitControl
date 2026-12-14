@@ -469,12 +469,78 @@ pub fn restore(
         .as_ref()
         .map(|entry| contents(&area, entry))
         .transpose()?;
+    write_with_undo(p, &area, relative, expected, current, after, data)
+}
+
+type FileState = Option<(Entry, Vec<u8>)>;
+
+// A historical file shares the same preview stamp, undo storage and atomic
+// replacement as a snapshot. Never check out an entire tree or touch the index.
+pub fn historical_file(
+    root: &Path,
+    p: &Project,
+    relative: &str,
+    data: Vec<u8>,
+    executable: bool,
+    expected: Option<&str>,
+) -> Result<FilePreview> {
+    let _guard = SNAPSHOTS.lock().unwrap();
+    check_project(p)?;
+    let current = read_entry(&safe_path(p, relative)?)?;
+    if current.as_ref().is_some_and(|(e, _)| e.kind != "file") {
+        return Err("不能覆盖符号链接。".into());
+    }
+    let before = current.as_ref().map(|(entry, _)| entry);
+    let mode = before.map_or(0o644, |e| e.mode & 0o666);
+    let entry = Entry {
+        kind: "file".into(),
+        mode: if executable { mode | 0o100 } else { mode },
+        digest: digest(&data),
+        bytes: data.len() as u64,
+    };
+    let result = FilePreview {
+        before: current.as_ref().map(|(entry, data)| show(entry, data)),
+        after: Some(show(&entry, &data)),
+        version: version(before),
+        kind: change(before, Some(&entry)),
+    };
+    if let Some(expected) = expected {
+        if result.version != expected {
+            return Err("文件已改变，请重新预览。".into());
+        }
+        if before == Some(&entry) {
+            return Err("工作区文件已是该版本。".into());
+        }
+        write_with_undo(
+            p,
+            &area(root, p),
+            relative,
+            expected,
+            current,
+            Some(entry),
+            Some(data),
+        )?;
+    }
+    Ok(result)
+}
+
+fn write_with_undo(
+    p: &Project,
+    area: &Path,
+    relative: &str,
+    expected: &str,
+    current: FileState,
+    after: Option<Entry>,
+    data: Option<Vec<u8>>,
+) -> Result<Snapshot> {
+    let path = safe_path(p, relative)?;
+    let before = current.as_ref().map(|(entry, _)| entry);
     let mut used = sum_bytes(&area.join("files"))?;
     if let Some((entry, bytes)) = &current {
-        put(&area, entry, bytes, &mut used)?;
+        put(area, entry, bytes, &mut used)?;
     }
     let undo = publish(
-        &area,
+        area,
         &format!("恢复前的 {relative}"),
         git::snapshot_head(p)?,
         true,

@@ -21,7 +21,7 @@ function pushCount(count, timestamp) {
   return {label:'待推送 ' + count, hint:'已于 ' + checked + ' 核对推送目标，点击查看提交'};
 }
 
-async function limited(items, visit) {
+export async function limited(items, visit) {
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(3, items.length) }, async () => {
     while (next < items.length) await visit(items[next++]);

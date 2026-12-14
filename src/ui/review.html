@@ -71,6 +71,7 @@
             </span>
           </button>
           <button type="button" class="review-secondary" @click="suggestCommitMessage()" :disabled="!s.selected.length || s.commitUncertain || s.commitBusy || !!s.running || selectedAgentOption?.questions===false">生成说明</button>
+          <button type="button" class="review-secondary" @click="startAnalysis('audit')" :disabled="!s.selected.length||s.commitBusy||!!s.running">AI 审查</button>
           <button type="button" class="review-link" x-show="s.running" @click="cancel()">停止</button>
         </div>
         <p class="review-notice" role="status" x-show="reviewBlocker" x-text="reviewBlocker"></p>
@@ -100,6 +101,7 @@
           <button type="button" :aria-pressed="s.review.layout==='split'" @click="s.review.layout='split'">并排</button>
           <button type="button" :aria-pressed="s.review.layout==='raw'" @click="s.review.layout='raw'">原始补丁</button>
         </div>
+        <button type="button" class="review-link" @click="openFileHistory(s.review.detail.file.old||s.review.detail.file.path)" :disabled="!s.repo?.head || s.review.detail?.file.group==='untracked'">文件历史</button>
         <template x-if="s.review.detail"><button type="button" class="review-secondary" :disabled="!currentPatchChange(s.review.detail) || s.commitBusy || s.commitUncertain || s.review.detail.file.group==='conflict'"
           @click="toggleFile(currentPatchChange(s.review.detail))" x-text="isSelected(s.review.detail.file)?'移出本次提交':'加入本次提交'"></button></template>
       </div>

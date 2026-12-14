@@ -1,0 +1,109 @@
+<section class="v1-tool" :hidden="s.tool!=='github'">
+  <template x-if="s.tool==='github'&&s.feed">
+    <div class="v1-paper">
+      <div class="board-controls">
+        <div class="board-filter" x-slide>
+          <template x-for="(label,key) in githubTabs" :key="key"><button :aria-current="s.feed.category===key?'page':false" x-text="label" @click="openGithub(key)"></button></template>
+        </div>
+        <span class="grow"></span><strong x-text="s.feed.slug||''"></strong>
+        <button class="gc-icon" aria-label="刷新 GitHub" @click="openGithub(s.feed.category)" :disabled="s.feed.loading"><i data-lucide="refresh-cw"></i></button>
+      </div>
+      <p class="board-note">通过本机 gh 只读访问 origin。拉取请求和议题仅显示开放项，按最近一页列出。</p>
+      <p role="status" x-show="s.feed.loading">正在读取 GitHub…</p>
+      <p class="field-error" x-show="s.feed.error" x-text="s.feed.error"></p>
+      <p class="board-empty" x-show="!s.feed.loading&&!s.feed.error&&!s.feed.items.length">当前页没有记录。</p>
+      <template x-for="item in s.feed.items" :key="item.url">
+        <button class="feed-item" @click="openGithubItem(item.url)"><span x-text="item.title"></span><small x-text="item.meta"></small><i data-lucide="arrow-up-right"></i></button>
+      </template>
+    </div>
+  </template>
+</section>
+<section class="v1-tool" :hidden="s.tool!=='compare'">
+  <template x-if="s.tool==='compare'&&s.comparison">
+    <div class="v1-paper revision-view">
+      <form class="board-controls" @submit.prevent="compareRevisions()">
+        <label>起点<input aria-label="起点提交" placeholder="分支、标签或提交号" list="rev-list" x-model="s.comparison.base" :disabled="s.comparison.busy" @input="s.comparison.result=null"></label>
+        <button class="gc-icon" type="button" aria-label="交换版本" :disabled="s.comparison.busy" @click="[s.comparison.base,s.comparison.tip]=[s.comparison.tip,s.comparison.base];compareRevisions()"><i data-lucide="git-compare-arrows"></i></button>
+        <label>终点<input aria-label="终点提交" placeholder="分支、标签或提交号" list="rev-list" x-model="s.comparison.tip" :disabled="s.comparison.busy" @input="s.comparison.result=null"></label>
+        <datalist id="rev-list"><template x-for="r in [...(s.repo?.local||[]),...(s.repo?.tags||[])].slice(0,250)"><option :value="r.name"></option></template></datalist>
+        <button class="primary" :disabled="s.comparison.busy">对比版本</button>
+      </form>
+      <p role="status" x-show="s.comparison.busy">正在读取差异…</p>
+      <p class="field-error" x-show="s.comparison.error" x-text="s.comparison.error"></p>
+      <template x-if="s.comparison.result">
+        <div>
+          <div class="board-controls">
+            <strong x-text="s.comparison.summary"></strong><span class="grow"></span>
+            <button class="prompt" @click="copyText(s.comparison.notes)" x-text="copied===s.comparison.notes?'已复制':'复制变更日志'"></button>
+            <button class="prompt" @click="exportMarkdown(s.comparison.notes)" :disabled="exporting">导出 Markdown</button>
+            <button class="prompt" @click="startAnalysis('release',s.comparison.notes)" :disabled="!!s.running">AI 生成发布说明</button>
+          </div>
+          <div class="rev-columns" x-show="s.comparison.result.files.length">
+            <div class="rev-list">
+              <template x-for="f in s.comparison.result.files" :key="f.path">
+                <button @click="compareFile(f.path)" :aria-pressed="s.comparison.selected===f.path">
+                  <b x-text="f.kind+' · '+f.path"></b><small x-text="f.plus==='-'?'二进制':'+'+f.plus+'  −'+f.minus"></small>
+                </button>
+              </template>
+            </div>
+            <div class="rev-patch">
+              <template x-if="s.comparison.patch"><div>
+                <p role="status" x-show="s.comparison.patch.loading">正在读取文件…</p>
+                <p class="field-error" x-show="s.comparison.patch.error" x-text="s.comparison.patch.error"></p>
+                <p x-show="s.comparison.patch.truncated">差异过长，仅显示部分内容。</p>
+                <!-- comparison-patch -->
+              </div></template>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </template>
+</section>
+<section class="v1-tool" :hidden="s.tool!=='fileHistory'">
+  <template x-if="s.tool==='fileHistory'&&s.fileLog">
+    <div class="v1-paper revision-view">
+      <form class="board-controls" @submit.prevent="openFileHistory($refs.historyPath.value,s.fileLog.start)">
+        <label class="grow">文件<input x-ref="historyPath" :value="s.fileLog.path" @input="s.fileLog.detail=null;s.fileLog.versions=[];s.fileLog.error='';s.fileLog.success=''" placeholder="输入仓库相对路径" required aria-label="仓库相对路径" :disabled="s.fileLog.saving||s.fileLog.busy"></label>
+        <button class="primary" :disabled="s.fileLog.saving||s.fileLog.busy">查询历史</button>
+      </form>
+      <p class="board-note" x-text="'从 '+short(s.fileLog.start)+' 回溯，包含重命名记录。'+(s.fileLog.versions.length>200?'只显示最近 200 条。':'')"></p>
+      <p x-show="s.fileLog.busy" role="status">正在查询…</p>
+      <p class="field-error" x-show="s.fileLog.error" x-text="s.fileLog.error"></p>
+      <p class="board-note" role="status" x-text="s.fileLog.success"></p>
+      <div class="rev-columns" x-show="s.fileLog.versions.length">
+        <div class="rev-list">
+          <template x-for="row in s.fileLog.versions.slice(0,200)" :key="row.sha">
+            <button :disabled="s.fileLog.saving" :aria-pressed="s.fileLog.detail?.row.sha===row.sha" @click="fileVersion(row)">
+              <b x-text="row.subject"></b><small x-text="row.author+' · '+row.date+' · '+short(row.sha)"></small>
+            </button>
+          </template>
+        </div>
+        <template x-if="s.fileLog.detail">
+          <div class="rev-patch">
+            <div class="board-controls">
+              <button class="prompt" @click="openTimeline(s.fileLog.detail.row.sha)">定位提交</button>
+              <button class="prompt" x-show="s.fileLog.detail.row.kind!=='D'" :disabled="s.fileLog.saving" @click="restoreVersion()">预览恢复</button>
+              <code x-text="s.fileLog.detail.row.path"></code>
+            </div>
+            <p class="field-error" x-text="s.fileLog.detail.error"></p>
+            <template x-if="s.fileLog.detail.preview">
+              <section class="restore-confirm">
+                <p x-text="'将覆盖工作区的 '+s.fileLog.path+'，保留暂存区并保存撤回快照。'"></p>
+                <div class="snapshot-versions">
+                  <div>现在<pre x-text="s.fileLog.detail.preview.before??'文件不存在'"></pre></div>
+                  <div>恢复后<pre x-text="s.fileLog.detail.preview.after"></pre></div>
+                </div>
+                <button class="prompt" :disabled="s.fileLog.saving" @click="s.fileLog.detail.preview=null">取消</button>
+                <button class="primary" :disabled="s.fileLog.saving" @click="restoreVersion(true)">确认恢复</button>
+              </section>
+            </template>
+            <p x-show="s.fileLog.detail.loading" role="status">正在读取文件…</p>
+            <p x-show="s.fileLog.detail.patch?.truncated">差异过长，仅显示部分内容。</p>
+            <!-- historical-patch -->
+          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+</section>

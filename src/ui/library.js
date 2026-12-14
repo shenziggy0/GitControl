@@ -9,6 +9,11 @@ const gitCommands = [
 ];
 
 const guides = {
+  operations:{title:'Git 操作',steps:['先打开仓库，选择要执行的操作。','核对影响预览再确认。操作前的恢复点可在「恢复」中查看。']},
+  compare:{title:'版本对比',steps:['在提交详情选择起点，再选择另一条提交进行对比。','也可以直接输入两个提交号、本地分支或标签，选择文件查看差异。']},
+  github:{title:'GitHub',steps:['安装并登录 gh，打开 origin 指向 github.com 的仓库。','选取栏目查看记录，点击条目在浏览器中打开。']},
+  fileHistory:{title:'文件历史',steps:['从差异页打开文件历史，或输入仓库相对路径。','选择记录，核对恢复预览后再确认。']},
+
   open: { title:'在桌面端打开仓库', steps:[
     '在 Mac 上启动 GitControl，点击「打开文件夹」。',
     '选择本地 Git 仓库即可查看提交时间线。选择普通父目录则会进入多仓巡检。'
@@ -92,6 +97,7 @@ export const library = {
   },
   navigateTo(view){
     this.menu=false;
+    if (view==='library')this.reportOpen=false;
     if (view==='library' && this.atLibrary) return;
     const requiresProject = view === 'terminal' || view === 'chat';
     const available = view==='portfolio' ? this.s.repo?.kind==='folder' :
@@ -103,6 +109,11 @@ export const library = {
       this.openGuide(view);
       return;
     }
+    if (view==='operations')return this.openOperations();
+    if (view==='compare')return this.openComparison();
+    if (view==='fileHistory')return this.openFileHistory();
+    if (view==='github')return this.openGithub();
+    if (view==='chat')return this.toggleChat();
     if (view==='terminal') { this.toggleTerminal(); return; }
     const change=()=>{
       if (view==='library') {
@@ -113,7 +124,6 @@ export const library = {
       else if (view==='review') this.openReview();
       else if (view==='portfolio') this.s.mode='history';
       else if (view==='snapshots') this.showSnapshots();
-      else if (view==='chat') return this.openChat();
       else this.openTool(view);
       return this.$nextTick(()=>{
         const heading=this.$refs.editor.querySelector('.gc-home:not([hidden]) #gc-home-title, .gc-workview:not([hidden]) :is(h1,h2), .gc-tools-page:not([hidden]) h1');

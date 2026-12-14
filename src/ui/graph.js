@@ -17,11 +17,13 @@ function historyLayout(commits, head) {
     for (const sha of parents) {
       if (!next.includes(sha)) next.splice(insertion++,0,sha);
     }
+    // Reuse positions for every edge instead of walking all lanes per edge.
+    const positions = new Map(next.map((oid,index)=>[oid,index]));
     const edges = [];
     lanes.forEach((sha,from) => {
       const targets = from===lane ? parents : [sha];
       for (const target of targets) {
-        edges.push({from,to:next.indexOf(target),main:trunk.has(target)&&(from!==lane||trunk.has(commit.sha))});
+        edges.push({from,to:positions.get(target),main:trunk.has(target)&&(from!==lane||trunk.has(commit.sha))});
       }
     });
     lanes=next;
@@ -94,7 +96,9 @@ export function mountGraph(state, Alpine, pageSize) {
       maxLane=Math.max(maxLane,e.from,e.to);
       const mid=(top+bottom)/2;
       const d='M '+x(e.from)+' '+top+' C '+x(e.from)+' '+mid+' '+x(e.to)+' '+mid+' '+x(e.to)+' '+bottom;
-      svg.append(graphElement('path',{d,class:e.main?'trunk':'side-edge'}));
+      const path=graphElement('path',{d,class:e.main?'trunk':'side-edge'});
+      if(!e.main)path.dataset.lane=Math.max(e.from,e.to)%3;
+      svg.append(path);
     }
     if (start>0 && rows[start] && rows[start-1].index+1===rows[start].index) for (const e of rows[start-1].edges) edge(e,nodeOffset-height(rows[start-1]),nodeOffset);
     const nodes=[];
@@ -107,7 +111,9 @@ export function mountGraph(state, Alpine, pageSize) {
       const isHead=commit.sha===state.s.repo?.head;
       const merge=commit.parents.includes(' ');
       const style=isHead?'head-node':merge?'merge-node':row.main?'node':'side-node';
-      nodes.push(graphElement('circle',{cx:x(lane),cy:at,r:isHead?5:merge?4.5:3.5,class:style}));
+      const marker=graphElement('circle',{cx:x(lane),cy:at,r:isHead?5:merge?5:3.5,class:style});
+      if(style==='side-node')marker.dataset.lane=lane%3;
+      nodes.push(marker);
       if (merge) nodes.push(graphElement('circle',{cx:x(lane),cy:at,r:1.6,class:'merge-core'}));
       const item=document.createElement('div');
       item.className='graph-row-item';
@@ -121,6 +127,7 @@ export function mountGraph(state, Alpine, pageSize) {
       entry.style.height=h+'px';
       const gutter=Math.max(lane,...edges.map(e=>Math.max(e.from,e.to)));
       item.style.setProperty('--graph-gutter',(x(gutter)+21)+'px');
+      if (merge)entry.setAttribute('aria-label','合并提交，'+commit.subject+'，'+commit.author+'，'+commit.date);
       entry.title=commit.subject+' · '+commit.author+' · '+commit.sha;
       entry.setAttribute('aria-pressed','false');
       const heading=document.createElement('span');heading.className='row-heading';

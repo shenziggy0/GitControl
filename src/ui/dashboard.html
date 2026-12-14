@@ -1,0 +1,73 @@
+<section class="project-board" x-show="projects.length && !reportOpen" aria-label="我的项目">
+  <div class="board-controls">
+    <div class="board-filter" role="group" aria-label="项目筛选" x-slide>
+      <template x-for="f in [{key:'all',label:'全部'},{key:'favorite',label:'收藏'},{key:'changed',label:'有改动'},{key:'ahead',label:'待推送'}]" :key="f.key">
+        <button :aria-current="cardFilter===f.key?'page':false" @click="cardFilter=f.key" x-text="f.label"></button>
+      </template>
+    </div>
+    <select aria-label="项目分组" x-model="cardGroup"><option value="">所有分组</option><template x-for="name in cardGroups" :key="name"><option :value="name" x-text="name"></option></template></select>
+    <span class="grow"></span>
+    <button class="gc-icon" :disabled="overviewBusy" @click="refreshCards()" aria-label="刷新项目" title="刷新项目"><i data-lucide="refresh-cw"></i></button>
+    <button class="gc-manage-projects" @click="$refs.repoPicker.showModal()"><i data-lucide="settings-2"></i>管理仓库</button>
+  </div>
+  <div class="board-row board-titles"><span>项目</span><span>当前分支</span><span>改动文件</span><span>待推送</span><span>最近提交</span></div>
+  <template x-for="row in visibleCards" :key="row.id">
+    <div class="board-row">
+      <div class="board-name">
+        <button class="gc-icon" :aria-pressed="!!row.favorite" :aria-label="'收藏 '+row.displayName" @click="updateMeta(row.id,{favorite:!row.favorite})"><i data-lucide="star"></i></button>
+        <button @click="openCard(row.id)" :title="row.path">
+          <strong><i x-show="row.pinned" data-lucide="pin"></i><span x-text="row.displayName"></span></strong>
+          <small x-text="[row.group,...(row.stack||[])].filter(Boolean).join(' · ')||row.location"></small>
+        </button>
+      </div>
+      <template x-if="row.status?.kind==='git'">
+        <div class="board-data">
+          <code :title="row.status.branch" x-text="row.status.branch||'分离 HEAD'"></code>
+          <button :class="{'has-count':row.status.files}" @click="openCard(row.id,'review')" :aria-label="'审阅 '+row.name+' 的 '+row.status.files+' 个改动文件'"><small>改动</small><span x-roll="row.status.files"></span></button>
+          <button :class="{'has-count':row.status.ahead}" @click="openCard(row.id,'sync')" :title="summaryText(row.status)">
+            <small>待推送</small><span x-roll="row.status.ahead??({local:'仅本地',no_upstream:'无上游'}[row.status.source]||'待核对')"></span>
+            <em x-show="row.status.ahead!=null" x-text="row.status.source==='verified'?'上次核对':'本地记录'"></em>
+          </button>
+          <time :title="row.subject" x-text="cardTime(row)"></time>
+        </div>
+      </template>
+      <button class="board-folder" x-show="row.status?.kind==='folder'" @click="openCard(row.id)"><i data-lucide="layers"></i>打开多仓巡检</button>
+      <span class="board-folder" x-show="!row.status" :title="row.error" x-text="row.error||'正在读取…'"></span>
+      <button class="gc-icon board-edit" @click="editProject(row)" :aria-label="'设置 '+row.displayName" title="置顶、分组或用编辑器打开"><i data-lucide="ellipsis"></i></button>
+    </div>
+  </template>
+  <p class="board-empty" role="status" x-show="!visibleCards.length" x-text="overviewBusy?'正在读取项目…':'没有符合筛选条件的项目。'"></p>
+</section>
+<section class="project-report" x-show="projects.length && reportOpen" aria-label="开发报告">
+  <div class="board-controls">
+    <button class="prompt" @click="reportOpen=false"><i data-lucide="arrow-left"></i>项目</button>
+    <select aria-label="报告周期" x-model="reportLength" :disabled="reportBusy" @change="$nextTick(()=>generateReport())"><option value="1">日报</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select>
+    <label>截至 <input type="date" x-model="reportEnd" :disabled="reportBusy" @change="$nextTick(()=>generateReport())"></label>
+    <span class="grow"></span>
+    <button class="prompt" :disabled="!reportResult" @click="copyText(reportResult.text)" x-text="reportResult && copied===reportResult.text?'已复制':'复制报告'"></button>
+    <button class="prompt" :disabled="!reportResult||exporting" @click="exportMarkdown(reportResult.text)">导出 Markdown</button>
+    <button class="primary" :disabled="!project||!reportResult||!!s.running" @click="startAnalysis('report',reportResult.text)">AI 总结</button>
+  </div>
+  <p class="board-note" x-text="'统计已添加仓库的全部本地分支，按本机提交时间计算 · '+(cardGroup||'所有分组')"></p>
+  <p x-show="reportBusy" role="status">正在读取提交记录…</p>
+  <p class="field-error" x-show="reportError" x-text="reportError"></p>
+  <template x-if="reportResult">
+    <div>
+      <div class="board-heat" aria-label="每天的提交次数">
+        <template x-for="item in reportResult.counts" :key="item.day"><span :title="item.day+' · '+item.value+' 次提交'" :aria-label="item.day+' · '+item.value+' 次提交'" :style="{'--level':item.value?Math.min(.3+item.value*.13,1):0}"></span></template>
+      </div>
+      <div class="agent-markdown" x-html="renderAgentMarkdown(reportResult.text)"></div>
+    </div>
+  </template>
+</section>
+<dialog class="scrim" x-ref="editProject" aria-labelledby="edit-project-title" @click.self="$el.close()">
+  <form class="settings-sheet gc-repos edit-project" @submit.prevent="updateMeta(projectEdit.id,{group:groupDraft.trim()});$refs.editProject.close()">
+    <div class="caption"><h2 id="edit-project-title" x-text="projectEdit?.displayName"></h2><button type="button" class="gc-icon" @click="$refs.editProject.close()" aria-label="关闭"><i data-lucide="x"></i></button></div>
+    <label>项目分组 <input x-model="groupDraft" list="existing-groups" maxlength="32" placeholder="输入新分组或留空"></label>
+    <datalist id="existing-groups"><template x-for="name in cardGroups" :key="name"><option :value="name"></option></template></datalist>
+    <div class="inline-actions">
+      <template x-for="editor in ['Finder','Visual Studio Code','Cursor']"><button type="button" class="prompt" @click="launchProject(editor)" x-text="editor+' ↗'"></button></template>
+    </div>
+    <div class="gc-repo-foot"><button type="button" class="prompt" @click="groupDraft=groupDraft.trim();updateMeta(projectEdit.id,{pinned:!projectEdit.pinned,group:groupDraft});$refs.editProject.close()" x-text="projectEdit?.pinned?'取消置顶':'置顶项目'"></button><button class="primary">保存分组</button></div>
+  </form>
+</dialog>

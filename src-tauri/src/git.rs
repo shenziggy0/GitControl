@@ -56,7 +56,7 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>, path: &Path) -> Command {
     cmd
 }
 
-fn git_cmd(path: &Path) -> Command {
+pub(crate) fn git_cmd(path: &Path) -> Command {
     let mut cmd = command("git", path);
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
@@ -72,7 +72,7 @@ fn git_cmd(path: &Path) -> Command {
     cmd
 }
 
-fn output(cmd: Command, timeout: u64) -> Result<String, String> {
+pub(crate) fn output(cmd: Command, timeout: u64) -> Result<String, String> {
     run_git(cmd, timeout, Stdio::null(), read_full).map(|(text, _)| text)
 }
 
@@ -776,7 +776,7 @@ fn patch_text(
     git_patch(p, &args)
 }
 
-fn git_patch(p: &Project, args: &[&str]) -> Result<(String, bool), String> {
+pub(crate) fn git_patch(p: &Project, args: &[&str]) -> Result<(String, bool), String> {
     let mut cmd = git_cmd(&p.path);
     cmd.arg("--no-optional-locks").args(args);
     run_git(cmd, 15, Stdio::null(), read_patch)

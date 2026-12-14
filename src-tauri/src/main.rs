@@ -1,7 +1,11 @@
 #[cfg(test)]
 mod acceptance;
 mod agent;
+mod dashboard;
+mod desktop;
 mod git;
+mod operations;
+mod revisions;
 mod snapshots;
 mod terminal;
 mod workbench;
@@ -685,6 +689,10 @@ async fn agent_send(
     purpose: Option<String>,
     events: Channel<Value>,
 ) -> Result<()> {
+    let analysis = matches!(purpose.as_deref(), Some("audit" | "report" | "release"));
+    if analysis && (question.is_empty() || question.len() > 128 * 1024) {
+        return Err("分析资料为空或过长。".into());
+    }
     let request = Request {
         pid: Arc::new(Mutex::new(None)),
         canceled: Arc::new(AtomicBool::new(false)),
@@ -701,7 +709,7 @@ async fn agent_send(
         agents.insert(project_id.clone(), request.clone());
         let settings = state.settings.lock().unwrap();
         let installed = state.installed_agents.lock().unwrap();
-        let session = if purpose.as_deref() == Some("commit_message") {
+        let session = if analysis || purpose.as_deref() == Some("commit_message") {
             None
         } else {
             state.sessions.lock().unwrap().get(&project_id).cloned()
@@ -770,8 +778,16 @@ async fn agent_send(
                     None => None,
                 };
                 let _ = events.send(json!({"kind":"started","agent":cli.kind.label()}));
+                // Standalone analysis receives only the confirmed text, without
+                // project status, previous sessions or the repository as cwd.
+                let isolated=if analysis {Some(tempfile::tempdir().map_err(|e|e.to_string())?)}else{None};
+                let mut agent_project=project.clone();
+                if let Some(dir)=isolated.as_ref(){
+                    agent_project.path=dir.path().to_path_buf();
+                    context=question.clone();
+                }
                 let reply = agent::answer(
-                    &project, &cli, session_id, &context,
+                    &agent_project, &cli, session_id, &context,
                     |text| { let _ = events.send(json!({"kind":"delta","text":text})); },
                     &request.pid, &request.canceled,
                 ).map_err(|error| {
@@ -784,7 +800,7 @@ async fn agent_send(
                         error
                     }
                 })?;
-                if purpose.as_deref() != Some("commit_message") {
+                if !analysis && purpose.as_deref() != Some("commit_message") {
                     let settings = state.settings.lock().unwrap();
                     if state.agent_generation.load(Ordering::SeqCst) == generation
                         && settings.projects.iter().any(|p| p.id == project_id)
@@ -834,6 +850,17 @@ fn main() {
     let default_root = std::env::var_os("GITCONTROL_DATA_DIR").map(PathBuf::from);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main"
+                    && window.app_handle().tray_by_id("workspace").is_some()
+                    && window.hide().is_ok()
+                {
+                    api.prevent_close();
+                }
+            }
+        })
         .setup(move |app| {
             let root = default_root.clone().unwrap_or(app.path().app_data_dir()?);
             let settings =
@@ -856,11 +883,16 @@ fn main() {
                 writes: Mutex::default(),
                 push_previews: Mutex::default(),
             });
+            if let Err(error) = desktop::install(app.handle()) {
+                eprintln!("菜单栏不可用：{error}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             prefers_solid_surfaces,
+            desktop::global_search,
+            desktop::desktop_status,
             project_list,
             project_open,
             project_scan_children,
@@ -869,6 +901,18 @@ fn main() {
             project_remove,
             project_restore,
             repo_status,
+            dashboard::project_insights,
+            dashboard::activity_log,
+            dashboard::project_launch,
+            dashboard::github_items,
+            dashboard::github_open,
+            dashboard::export_markdown,
+            revisions::file_history,
+            revisions::revision_file,
+            revisions::compare_revisions,
+            operations::repo_operations,
+            operations::operation_preview,
+            operations::operation_apply,
             repo_compare,
             remote_refresh,
             repo_history,
@@ -901,6 +945,17 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("无法启动 GitControl")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                }
+            }
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 let state = app.state::<App>();
                 state.terminal.lock().unwrap().clear();

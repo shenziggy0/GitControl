@@ -3,6 +3,7 @@
     <header class="gc-home-heading">
       <h1 id="gc-home-title" tabindex="-1">仓库总览</h1>
       <button class="gc-guide-link gc-lift" x-show="!projects.length" @click="openGuide('open')"><i data-lucide="book-open"></i>工作流指南</button>
+      <button class="gc-guide-link gc-lift" x-show="projects.length&&!reportOpen" @click="generateReport()"><i data-lucide="file-text"></i>开发报告</button>
       <button class="primary gc-open-folder" x-show="projects.length" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹</button>
     </header>
 
@@ -24,23 +25,9 @@
       <button class="primary gc-open-folder" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹</button>
     </section>
 
-    <section class="gc-home-projects" x-show="projects.length" aria-labelledby="gc-home-projects-title">
-      <div class="gc-section-title">
-        <h2 id="gc-home-projects-title">我的项目 <small x-roll="projects.length"></small></h2>
-        <button class="gc-manage-projects gc-lift" @click="$refs.repoPicker.showModal()"><i data-lucide="settings-2"></i>管理仓库</button>
-      </div>
-      <div class="gc-project-list">
-        <template x-for="item in listedProjects" :key="item.id">
-          <button class="gc-project-tile gc-lift" @click="selectProject(item.id,false)" :title="item.path" :aria-current="item.id===projectId?'true':false">
-            <i data-lucide="folder-git-2"></i>
-            <span><strong x-text="item.name"></strong><small :class="{'gc-distinct-path':item.displayName!==item.name}" x-text="item.location"></small></span>
-            <i data-lucide="chevron-right"></i>
-          </button>
-        </template>
-      </div>
-    </section>
+    <!-- dashboard -->
 
-    <section class="gc-workflows" aria-labelledby="gc-workflows-title">
+    <section x-show="!projects.length" class="gc-workflows" aria-labelledby="gc-workflows-title">
       <h2 id="gc-workflows-title">常用工作流</h2>
       <button @click="navigateTo('history')" :disabled="workflowBusy" class="gc-workflow gc-lift">
         <svg class="gc-workflow-art" viewBox="0 0 60 48" aria-hidden="true">
@@ -64,7 +51,7 @@
       </button>
     </section>
 
-    <section class="gc-commands" aria-labelledby="gc-commands-title">
+    <section class="gc-commands" x-show="!reportOpen" aria-labelledby="gc-commands-title">
       <h2 id="gc-commands-title"><i data-lucide="square-terminal"></i>常用 Git 命令</h2>
       <template x-for="item in gitCommands" :key="item.command">
         <div class="gc-command">

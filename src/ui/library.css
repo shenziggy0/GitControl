@@ -46,23 +46,12 @@
   font: 600 14px var(--sans); min-height: 40px; padding-inline: 20px; gap: 9px;
   border-radius: 9px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%), 0 3px 8px rgb(23 99 215 / 16%);
 }
-.gc-home-projects { display: flex; flex-direction: column; }
-.gc-project-list { display: grid; align-content: start; gap: 6px; margin: 13px -10px -8px; }
-.gc-project-tile, .gc-workflow {
+.gc-workflow {
   width: 100%; display: flex; align-items: center; gap: 14px; padding: 13px 10px; min-width: 0;
   text-align: start; font-size: 14px; border-radius: 10px;
 }
-.gc-project-tile[aria-current=true] { background: var(--accent-soft); color: var(--link); }
-.gc-project-tile>.lucide:first-child { width: 21px; height: 21px; color: var(--link); }
-.gc-project-tile>.lucide:last-child, .gc-workflow>.lucide { margin-left: auto; color: var(--muted); }
-.gc-project-tile span { display: grid; gap: 3px; min-width: 0; }
-.gc-project-tile strong, .gc-project-tile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gc-project-tile small { font-size: 13px; color: var(--secondary); }
-.gc-project-tile small.gc-distinct-path { white-space: normal; overflow-wrap: anywhere; }
+.gc-workflow>.lucide { margin-left: auto; color: var(--muted); }
 .gc-home .gc-workflows { display: flex; flex-direction: column; padding-bottom: 12px; }
-@media (min-width: 761px) {
-  .gc-project-list { max-height: clamp(258px, 37vh, 390px); overflow: auto; scrollbar-width: thin; padding: 4px; }
-}
 .gc-workflows h2 { margin-bottom: 10px; }
 .gc-workflow { flex: 1; width: calc(100% + 20px); margin-inline: -10px; min-height: 90px; position: relative; }
 .gc-workflow + .gc-workflow::before {
@@ -88,16 +77,15 @@
 .gc-command code { overflow-wrap: anywhere; }
 .gc-command .gc-icon { color: var(--muted); }
 @media (hover: hover) {
-  .gc-workflow:hover:enabled, .gc-project-tile:hover:enabled { background: var(--subtle); }
+  .gc-workflow:hover:enabled { background: var(--subtle); }
   .gc-workflow:hover:enabled :is(strong,.lucide), .gc-guide-link:hover:enabled { color: var(--link); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .gc-intro-art img { transition: transform 360ms var(--ease); }
   .gc-intro:has(.gc-open-folder:is(:hover,:focus-visible)) img { transform: translateY(-5px) rotate(-3deg); }
-  .gc-workflow, .gc-command, .gc-project-tile:nth-of-type(-n+6) { animation: gc-arrive 320ms var(--ease) backwards; }
-  :is(.gc-workflow,.gc-command,.gc-project-tile):nth-of-type(2) { animation-delay: 40ms; }
-  :is(.gc-workflow,.gc-command,.gc-project-tile):nth-of-type(3) { animation-delay: 80ms; }
-  .gc-project-tile:nth-of-type(n+4) { animation-delay: 120ms; }
+  .gc-workflow, .gc-command { animation: gc-arrive 320ms var(--ease) backwards; }
+  :is(.gc-workflow,.gc-command):nth-of-type(2) { animation-delay: 40ms; }
+  :is(.gc-workflow,.gc-command):nth-of-type(3) { animation-delay: 80ms; }
   @keyframes gc-arrive { from { opacity: .3; transform: translateY(10px); } }
 }
 @media (min-width: 761px) and (max-height: 780px) {

@@ -1,9 +1,8 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 
 const sessions = new Map();
+const loading = new Map();
 
 function terminalOptions() {
   const dark=document.documentElement.dataset.theme==='dark';
@@ -40,6 +39,10 @@ export function hasRunningTerminal(projectId) {
 }
 
 export async function showTerminal(projectId, enabled, container, report, canFocus, options={}) {
+  // A project switch or a close can arrive while the terminal code loads.
+  for (const [id, request] of loading) {
+    if(request.container===container)loading.delete(id);
+  }
   for (const [id, item] of sessions) {
     if (item.element.parentElement === container) item.element.hidden = id !== projectId || !enabled;
   }
@@ -50,6 +53,18 @@ export async function showTerminal(projectId, enabled, container, report, canFoc
     if (canFocus()) existing.term.focus();
     return;
   }
+  const request={container};
+  loading.set(projectId,request);
+  let modules;
+  try{
+    modules=await Promise.all([import('@xterm/xterm'),import('@xterm/addon-fit')]);
+  } catch(error) {
+    if(loading.get(projectId)===request){loading.delete(projectId);report(error);}
+    return;
+  }
+  if(loading.get(projectId)!==request)return;
+  loading.delete(projectId);
+  const [{Terminal},{FitAddon}]=modules;
   const element = document.createElement('div');
   element.className = 'terminal-surface';
   container.append(element);
@@ -93,6 +108,7 @@ export async function showTerminal(projectId, enabled, container, report, canFoc
 }
 
 export async function closeTerminal(projectId) {
+  loading.delete(projectId);
   const entry = sessions.get(projectId);
   if (!entry) return;
   sessions.delete(projectId);

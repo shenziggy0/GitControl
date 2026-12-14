@@ -118,6 +118,11 @@
             </span>
           </template>
         </div>
+        <div class="tl-version-actions inline-actions">
+          <button class="prompt" @click="s.baseOid=s.baseOid===timelineCommit.sha?'':timelineCommit.sha" :aria-pressed="s.baseOid===timelineCommit?.sha" x-text="s.baseOid===timelineCommit?.sha?'取消起点':'设为起点'"></button>
+          <button class="prompt" @click="openComparison(timelineCommit.sha)" x-text="s.baseOid?'与 '+short(s.baseOid)+' 对比':'对比版本'"></button>
+          <button class="prompt" @click="openOperations(timelineCommit.sha)">拣选提交</button>
+        </div>
         <dl class="tl-facts">
           <div><dt>作者</dt><dd><i class="tl-avatar" aria-hidden="true" x-text="Array.from(timelineCommit?.author||'?')[0].toUpperCase()"></i><span x-text="timelineCommit?.author"></span></dd></div>
           <div><dt>提交日期</dt><dd><time x-text="timelineCommit?.date"></time></dd></div>
