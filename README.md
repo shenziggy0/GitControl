@@ -38,13 +38,15 @@ GitControl 是一个 macOS 桌面 Git 工作台。打开仓库可以沿提交时
 
 总览默认按当前分支最后提交时间排序。点星标收藏，点行末的更多菜单可置顶、设置分组或在 Finder、Visual Studio Code 和 Cursor 打开项目。技术栈来自项目内的配置文件。父目录从「多仓巡检」进入，打开其中的子仓库后，该仓库才会独立参与总览和报告。
 
-「开发报告」按所选分组汇总全部本地分支，按本机时区的提交时间计算，可选截止日期和 1、7、30、90 天。每个仓库最多读取 2,000 条，同一仓库不同分支共享的提交只计一次。报告包含所有作者，待提交状态反映当前工作区。可复制或导出 Markdown。
+「开发报告」按所选分组汇总全部本地分支，按本机时区的提交时间计算，可选截止日期和 1、7、30、90 天。每个已添加项目最多读取 2,000 条，该项目不同分支共享的提交只计一次。如果把同一仓库的多个关联工作树分别添加为项目，共享提交会在各项目中分别统计。报告包含所有作者，待提交状态反映当前工作区。可复制或导出 Markdown。
 
 ### 执行 Git 操作与恢复
 
 「Git 操作」支持本地分支管理、获取远端、仅快进拉取、合并、变基、拣选、软撤销、轻量标签、stash 及同级目录的关联工作树。选择操作后先查看影响，再确认执行。若发生冲突，在项目终端查看状态并完成或中止当前操作。应用不会强删未合并的分支或含未保存内容的工作树。
 
-在「恢复」中可从本地恢复点或最近 200 条 reflog 创建新分支，也可以恢复误删的本地标签或应用已删除的 stash。恢复点位于本地 refs/gitcontrol/restore/，不会自动清理。恢复点只保留 Git 对象，未跟踪或被忽略的文件仍需自行备份。
+在「恢复」中可从本地恢复点或最近 200 条 reflog 创建新分支，也可以恢复经 GitControl 删除且有恢复点的本地标签，或应用有恢复点的已删 stash。恢复点位于本地 refs/gitcontrol/restore/，不会自动清理。恢复点只保留 Git 对象，未跟踪或被忽略的文件仍需自行备份。使用镜像推送前请确认是否要同步这些本地引用。
+
+工作树中存在设置了 `assume-unchanged` 或 `skip-worktree` 的文件时，应用会阻止部分可能覆盖文件的操作，包括保存 stash。稀疏检出也可能触发此保护。请先备份改动并核对索引设置。
 
 在提交详情里设定对比起点，选另一条记录对比，也可在「版本对比」输入提交号、标签或本地分支名。文件差异按两棵树直接比较，重命名按删除和新增统计，变更日志最多列出目标版本独有的 100 次提交。
 
@@ -96,8 +98,8 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 
 ## 维护者手动打包与发布
 
-1. **准备标签。** 将发布提交推送到 GitHub，再为该提交创建并推送三段数字版本的标签，例如 `0.1.1` 或 `v0.1.1`。
-2. **按标签打包。** 手动运行 `gh workflow run package.yml --ref 0.1.1`，将 `0.1.1` 换成实际标签。Apple Silicon 和 Intel 会分别构建。标签的数字版本会写入应用并用于命名 DMG。按分支运行时使用 `src-tauri/tauri.conf.json` 中的版本。[打开打包工作流](https://github.com/shenziggy0/GitControl/actions/workflows/package.yml)
+1. **准备标签。** 核对版本号、项目许可和第三方声明。依赖变更时更新 `THIRD_PARTY_NOTICES.txt`。将发布提交推送到 GitHub，再为该提交创建并推送三段数字版本的标签，例如 `v1.0.0`。
+2. **按标签打包。** 手动运行 `gh workflow run package.yml --ref v1.0.0`，将 `v1.0.0` 换成实际标签。Apple Silicon 和 Intel 会分别构建。标签的数字版本会写入应用并用于命名 DMG。按分支运行时使用 `src-tauri/tauri.conf.json` 中的版本。[打开打包工作流](https://github.com/shenziggy0/GitControl/actions/workflows/package.yml)
 3. **取出安装包。** 在本次运行的 **Artifacts** 下载两个 ZIP，分别解压，得到 `GitControl_<版本>_aarch64.dmg` 和 `GitControl_<版本>_x64.dmg`。
 4. **手动发布。** 选择用于打包的标签，填写更新说明，上传两个 DMG，确认后点 **Publish release**。[新建 Release](https://github.com/shenziggy0/GitControl/releases/new)
 
