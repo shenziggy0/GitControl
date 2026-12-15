@@ -112,4 +112,4 @@ python3 scripts/package_macos.py \
 
 ## 使用许可
 
-GitControl 允许个人使用和公司内部使用。未经版权所有者书面许可，禁止出售 GitControl 或其修改版。详见 [LICENSE](LICENSE)。
+从 1.0.0 起，GitControl 自有且有权授权的部分允许非商业使用、学习、修改和二次开发。商业使用须事先取得版权所有者书面许可。此前发布的版本沿用发布时的许可。第三方代码、依赖和素材保留原许可。详见 [项目许可](LICENSE) 和 [第三方声明](THIRD_PARTY_NOTICES.txt)。

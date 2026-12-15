@@ -2,6 +2,8 @@
 name = "gitcontrol"
 version = "1.0.0"
 edition = "2021"
+license-file = "../LICENSE"
+publish = false
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

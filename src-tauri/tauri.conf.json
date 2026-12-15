@@ -15,5 +15,14 @@
     }],
     "security": {"csp":"default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost"}
   },
-  "bundle": {"active":true,"targets":["app","dmg"],"icon":["icons/icon.icns"],"macOS":{"minimumSystemVersion":"13.0","signingIdentity":"-"}}
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "icon": ["icons/icon.icns"],
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    },
+    "macOS": {"minimumSystemVersion":"13.0","signingIdentity":"-"}
+  }
 }
