@@ -1,4 +1,4 @@
-GitControl 1.0.0 · 第三方声明 / Third-party notices
+GitControl 1.0.1 · 第三方声明 / Third-party notices
 
 以下组件保留各自的版权和许可。GitControl 自有部分的非商业条款不改变这些权利。
 本清单包括在 macOS 构建中解析的依赖及部分构建工具，并非每项都会进入二进制文件。
