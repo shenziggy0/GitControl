@@ -29,7 +29,7 @@ jobs:
 
   rust:
     name: Rust 测试
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
