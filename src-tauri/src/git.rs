@@ -58,6 +58,16 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>, path: &Path) -> Command {
 
 pub(crate) fn git_cmd(path: &Path) -> Command {
     let mut cmd = command("git", path);
+    // A missing or damaged .git must never redirect a command to a containing repository.
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    if let Some(parent) = canonical.parent() {
+        if let Ok(ceiling) = std::env::join_paths([parent]) {
+            cmd.env("GIT_CEILING_DIRECTORIES", ceiling);
+        } else {
+            // Git splits a ceiling on colons. Use an explicit marker for such project paths.
+            cmd.env("GIT_DIR", canonical.join(".git")).env("GIT_WORK_TREE", &canonical);
+        }
+    }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
@@ -74,6 +84,14 @@ pub(crate) fn git_cmd(path: &Path) -> Command {
 
 pub(crate) fn output(cmd: Command, timeout: u64) -> Result<String, String> {
     run_git(cmd, timeout, Stdio::null(), read_full).map(|(text, _)| text)
+}
+
+// Validate the exit status without buffering or exposing potentially large index listings.
+pub(crate) fn check_silently(cmd:Command)->Result<(),String>{
+    run_git(cmd,15,Stdio::null(),|input|{
+        io::copy(input,&mut io::sink())?;
+        Ok((String::new(),false))
+    }).map(|_|())
 }
 
 fn output_with_input(cmd: Command, timeout: u64, input: &str) -> Result<String, String> {
@@ -317,16 +335,6 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
     if !project.path.is_dir() {
         return Err("项目目录已移动或不可访问。".into());
     }
-    let result = read(
-        project,
-        &[
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--branch",
-            "--untracked-files=all",
-        ],
-    );
     let mut status = Status {
         kind: "git".into(),
         operation_in_progress: false,
@@ -340,14 +348,28 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
         remotes: vec![],
         upstream_urls: None,
     };
-    let raw = match result {
-        Ok(raw) => raw,
-        Err(err) if err.contains("not a git repository") => {
+    let path = project.path.canonicalize().map_err(|e| e.to_string())?;
+    match crate::workspace::worktree_root(&path)? {
+        None if project.git_expected => return Err("已登记仓库缺少 .git，请检查目录或重新登记。".into()),
+        None => {
             status.kind = "folder".into();
             return Ok(status);
         }
-        Err(err) => return Err(err),
-    };
+        Some(root) if root != path => {
+            return Err("项目已不是独立仓库，已停止读取外层仓库。".into());
+        }
+        _ => {}
+    }
+    let raw = read(
+        project,
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+        ],
+    )?;
     status.operation_in_progress = operation_in_progress(&worktree_git_dir(project)?);
     let mut records = raw.split('\0');
     while let Some(line) = records.next() {

@@ -70,7 +70,7 @@
               <span data-state="done"><i data-lucide="check"></i>已提交</span>
             </span>
           </button>
-          <button type="button" class="review-secondary" @click="suggestCommitMessage()" :disabled="!s.selected.length || s.commitUncertain || s.commitBusy || !!s.running || selectedAgentOption?.questions===false">生成说明</button>
+          <button type="button" class="review-secondary" @click="startAnalysis('commit_message')" :disabled="!s.selected.length || s.commitUncertain || s.commitBusy || !!s.running || selectedAgentOption?.questions===false">生成说明</button>
           <button type="button" class="review-secondary" @click="startAnalysis('audit')" :disabled="!s.selected.length||s.commitBusy||!!s.running">AI 审查</button>
           <button type="button" class="review-link" x-show="s.running" @click="cancel()">停止</button>
         </div>

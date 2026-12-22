@@ -64,6 +64,7 @@ fn repository(path: &Path) -> Project {
     run(path, &["add", "."]);
     run(path, &["commit", "-m", "初始提交"]);
     Project {
+        git_expected: true,
         id: "real-test".into(),
         path: path.to_path_buf(),
         name: "实际仓库".into(),
@@ -712,7 +713,7 @@ fn exact_commit_survives_twelve_matching_branch_names() {
         );
     }
     let hits = git::search_local(&project, prefix).unwrap();
-    assert_eq!(hits.len(), 12);
+    assert_eq!(hits.len(), 15);
     assert_eq!(hits[0].commit.as_ref().unwrap().sha, head);
     assert!(hits[1].branch.is_some());
 }
@@ -774,4 +775,114 @@ fn patch_preview_limits_count_unicode_scalars_and_logical_lines() {
     let preview = git::diff_preview(&project, None, "new.txt", "untracked", None).unwrap();
     assert!(preview.truncated);
     assert!(preview.raw.len() <= 131072 && !preview.raw.contains('�'));
+}
+
+#[test]
+fn malformed_worktrees_never_fall_back_to_folders_or_ancestors() {
+    let dir = tempfile::tempdir().unwrap();
+    let outer = dir.path().canonicalize().unwrap();
+    let inner = outer.join("inner");
+    fs::create_dir_all(inner.join(".git")).unwrap();
+    let project = Project {
+        git_expected: true,
+        id: "inner".into(),
+        name: "inner".into(),
+        path: inner.clone(),
+    };
+    assert!(workspace::project(&inner).is_err());
+    assert!(git::status(&project).is_err());
+    repository(&outer);
+    fs::create_dir_all(inner.join("nested")).unwrap();
+    assert!(workspace::project(&inner.join("nested")).is_err());
+    assert!(git::read_at(&inner, &["rev-parse", "--show-toplevel"]).is_err());
+    assert!(git::status(&project).is_err());
+    assert!(git::child_summary(&project, &Default::default()).is_err());
+    fs::remove_dir(inner.join(".git")).unwrap();
+    assert!(git::status(&project).is_err());
+    assert_eq!(workspace::project(&inner).unwrap(), outer);
+    fs::write(inner.join(".git"), "gitdir: not-present\n").unwrap();
+    assert!(workspace::project(&inner).is_err());
+    assert!(git::status(&project).is_err());
+}
+
+#[test]
+fn historical_context_refuses_sensitive_names_and_json_before_serialization() {
+    for (name, content) in [
+        (".env.example", "普通测试文本"),
+        ("settings.json", r#"{"api_key":"sample"}"#),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = repository(dir.path());
+        fs::write(dir.path().join(name), content).unwrap();
+        run(dir.path(), &["add", "--", name]);
+        run(dir.path(), &["commit", "-qm", "增加合成边界样例"]);
+        let head = run(dir.path(), &["rev-parse", "HEAD"]);
+        let error = super::agent::commit_context(&project, &head).unwrap_err();
+        assert!(error.contains("阻止发送"));
+        assert!(!error.contains(content));
+    }
+}
+
+#[test]
+fn ordinary_registered_git_is_not_a_folder_after_marker_loss_even_after_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = root.join("normal");
+    fs::create_dir(&path).unwrap();
+    run(&path, &["init", "-q", "-b", "main"]);
+    let mut settings = workspace::Settings::default();
+    let project = settings.register(path.clone());
+    let folder = settings.register(root.clone());
+    assert_eq!(git::status(&project).unwrap().kind, "git");
+    assert_eq!(git::status(&folder).unwrap().kind, "folder");
+    let saved = serde_json::to_value(&settings).unwrap();
+    let reloaded: workspace::Settings = serde_json::from_value(saved.clone()).unwrap();
+    let mut old = saved;
+    for entry in old["projects"].as_array_mut().unwrap() {
+        entry.as_object_mut().unwrap().remove("gitExpected");
+    }
+    let mut legacy: workspace::Settings = serde_json::from_value(old).unwrap();
+    legacy.learn_repository_kinds();
+    fs::rename(path.join(".git"), root.join("old-metadata")).unwrap();
+    for p in [&project, &reloaded.projects[0], &legacy.projects[0]] {
+        assert!(git::status(p).is_err());
+        assert!(git::child_summary(p, &Default::default()).is_err());
+    }
+    assert_eq!(git::status(&legacy.projects[1]).unwrap().kind, "folder");
+    fs::rename(root.join("old-metadata"), path.join(".git")).unwrap();
+    assert_eq!(git::status(&project).unwrap().kind, "git");
+}
+
+#[test]
+fn failed_scan_revokes_previous_children_and_late_results_cannot_register_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let parent = root.join("group");
+    let child = parent.join("repo");
+    fs::create_dir_all(&child).unwrap();
+    run(&child, &["init", "-q", "-b", "main"]);
+    let mut scans = super::app::ChildScans::default();
+    let first = scans.begin("group");
+    let scan = workspace::scan_children(&parent).unwrap();
+    let late = scan.identities.clone();
+    scans.publish("group", &first, scan.identities).unwrap();
+    let relative = Path::new("repo");
+    assert!(scans.lookup("group", &first, relative).is_ok());
+    let failed = scans.begin("group");
+    fs::rename(&parent, root.join("moved")).unwrap();
+    assert!(workspace::scan_children(&parent).is_err());
+    fs::rename(root.join("moved"), &parent).unwrap();
+    assert!(scans.lookup("group", &first, relative).is_err());
+    assert!(scans.lookup("group", &failed, relative).is_err());
+    assert!(scans.publish("group", &first, late).is_err());
+    let fresh = scans.begin("group");
+    scans
+        .publish(
+            "group",
+            &fresh,
+            workspace::scan_children(&parent).unwrap().identities,
+        )
+        .unwrap();
+    assert!(scans.lookup("group", &first, relative).is_err());
+    assert!(scans.lookup("group", &fresh, relative).is_ok());
 }

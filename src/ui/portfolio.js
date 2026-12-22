@@ -54,14 +54,17 @@ export function portfolio() {
         { label:'待推送提交', value:discovered ? metric(rows.length, counted.length, ahead, '待核对') : '—' }
       ];
     },
+    get portfolioIssues(){return this.portfolioRows.filter(row=>row.summary?.error||row.summary?.source==='unknown').length;},
     get portfolioVisibleRows() {
       const mode = this.s.portfolioFilter;
+      if (mode === 'issues') return this.portfolioRows.filter(row=>row.summary?.error||row.summary?.source==='unknown');
       if (mode === 'changes') return this.portfolioRows.filter(row => row.loaded && row.summary.files > 0);
       if (mode === 'ahead') return this.portfolioRows.filter(row => row.pushCount > 0);
       return this.portfolioRows;
     },
     get portfolioEmptyFilterText() {
       if (this.portfolioRows.some(row => !row.summary)) return '正在读取仓库摘要…';
+      if(this.s.portfolioFilter==='issues')return '没有读取失败或待核对的仓库。';
       return this.s.portfolioFilter === 'ahead'
         ? '已读摘要中没有发现待推送提交。'
         : '已读摘要中没有发现工作区改动。';

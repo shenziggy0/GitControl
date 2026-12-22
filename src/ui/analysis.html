@@ -1,4 +1,4 @@
-<dialog class="scrim" x-ref="analysisDialog" aria-label="确认 Agent 资料" @click.self="$el.close()">
+<dialog class="scrim" x-ref="analysisDialog" @close="discardAnalysis()" aria-label="确认 Agent 资料" @click.self="$el.close()">
   <template x-if="analysisTask">
     <section class="settings-sheet gc-repos ai-confirm">
       <div class="caption"><h2 x-text="aiTasks[analysisTask.type].title"></h2>
@@ -6,14 +6,16 @@
       </div>
       <p role="status" x-show="analysisTask.busy">正在准备资料…</p>
       <p class="field-error" x-show="analysisTask.error" x-text="analysisTask.error"></p>
+      <p class="board-note" x-show="analysisTask.coverage" x-text="analysisTask.coverage"></p>
       <p x-show="analysisTask.alerts.length">本机检查发现可能的敏感信息，未发送。请点击定位并处理，或取消勾选相应文件。</p>
       <template x-for="alert in analysisTask.alerts"><button class="feed-item" @click="jumpToReview(alert)" x-text="alert.reason+' · '+alert.file.path+(alert.line?':'+alert.line:'')"></button></template>
       <div x-show="analysisTask.text&&!analysisTask.busy">
         <p x-text="selectedAgentOption?.questions?'将把下列资料发送给 '+selectedAgentOption.label+'，沿用其账户和额度。请先检查敏感内容。':'请在 Agent 问答中选择支持问答的 CLI 并登录。'"></p>
-        <p class="field-error" x-show="analysisTask.incomplete">含二进制、空差异或超长内容，本次仅分析下方可见部分。</p>
+        <p x-show="analysisTask.type==='chat'">问答使用临时目录，可能继续已有 CLI 会话。下方是本次提供的文本。</p>
+        <p class="field-error" x-show="analysisTask.incomplete">仅分析下方预览内容，资料最多 30,000 字符。</p>
         <pre tabindex="0" x-text="analysisTask.text"></pre>
         <div class="gc-repo-foot"><button class="prompt" @click="$refs.analysisDialog.close()">取消</button>
-          <button class="primary" :disabled="!selectedAgentOption?.questions||switchingAgent||!!s.running||analysisTask.projectId!==projectId" @click="sendAnalysis()">发送给 Agent</button>
+          <button class="primary" :disabled="analysisTask.error||analysisTask.agent!==selectedAgent||!selectedAgentOption?.questions||switchingAgent||!!s.running||analysisTask.projectId!==projectId" @click="sendAnalysis()">发送给 Agent</button>
         </div>
       </div>
     </section>

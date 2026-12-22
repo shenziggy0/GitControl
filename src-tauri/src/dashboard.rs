@@ -40,7 +40,7 @@ pub async fn project_insights(app: AppHandle, project_id: String) -> Result<Valu
             .filter(|(key, _)| key.starts_with(&prefix))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let summary = git::child_summary(&p, &cache)?;
+        let summary = state.read_summary(&p, &cache)?;
         let last = summary
             .head
             .as_ref()
@@ -92,11 +92,20 @@ fn commits(p: &Project, from: u64, to: u64) -> Result<Value> {
         let (sha,ts,author,subject)=(f.next()?,f.next()?.parse::<u64>().ok()?,f.next()?,f.next()?);
         (ts>=from && ts<to).then(||json!({"sha":sha,"ts":ts,"author":author,"subject":subject.chars().take(400).collect::<String>()}))
     }).collect::<Vec<_>>();
-    Ok(json!({"entries":entries,"more":raw.lines().count()>2000}))
+    let common = p.path.join(git::read_at(&p.path, &["rev-parse", "--git-common-dir"])?)
+        .canonicalize().map_err(|err| err.to_string())?;
+    Ok(json!({"entries":entries,"more":raw.lines().count()>2000,"common":common}))
 }
 #[tauri::command]
 pub async fn activity_log(app: AppHandle, project_id: String, from: u64, to: u64) -> Result<Value> {
-    background(move || commits(&app.state::<App>().project(&project_id)?, from, to)).await
+    background(move || {
+        let state = app.state::<App>();
+        let p = state.project(&project_id)?;
+        let log = commits(&p, from, to)?;
+        state.observe_kind(&p, "git")?;
+        Ok(log)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -252,6 +261,7 @@ mod tests {
     #[ignore = "仅手动验证当前项目真实 GitHub 读取"]
     fn live_github() {
         let p = Project {
+            git_expected: true,
             id: "check".into(),
             path: Path::new(env!("CARGO_MANIFEST_DIR"))
                 .parent()
@@ -268,6 +278,7 @@ mod tests {
     fn log_dates() {
         let dir = tempfile::tempdir().unwrap();
         let p = Project {
+            git_expected: true,
             id: "test".into(),
             path: dir.path().into(),
             name: "临时项目".into(),
@@ -306,5 +317,16 @@ mod tests {
             commits(&p, now - 1200, now - 600).unwrap()["entries"],
             json!([])
         );
+        let linked = dir.path().join("linked");
+        git::read_at(
+            &p.path,
+            &["worktree", "add", "--detach", linked.to_str().unwrap(), "HEAD"],
+        ).unwrap();
+        let other = Project { path: linked, ..p.clone() };
+        let primary = commits(&p, now - 600, now + 600).unwrap();
+        let secondary = commits(&other, now - 600, now + 600).unwrap();
+        assert!(primary["common"].is_string());
+        assert_eq!(primary["common"],secondary["common"]);
+        assert_eq!(primary["entries"],secondary["entries"]);
     }
 }

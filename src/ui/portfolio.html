@@ -22,8 +22,10 @@
           <button @click="s.portfolioFilter='ahead'" :aria-pressed="s.portfolioFilter==='ahead'">待推送</button>
         </div>
       </div>
+      <p role="status" class="summary-progress" x-text="s.summaryBusy?(s.summaryTime?'正在刷新，暂时显示 '+s.summaryTime+' 的摘要':'正在读取仓库摘要…'):(s.summaryTime?'上次刷新 '+s.summaryTime:'')"></p>
+      <button type="button" class="prompt needs-attention" x-show="portfolioIssues||s.portfolioFilter==='issues'" :aria-pressed="s.portfolioFilter==='issues'" @click="s.portfolioFilter=s.portfolioFilter==='issues'?'all':'issues'" x-text="s.portfolioFilter==='issues'?'正在查看异常及待核对，显示全部':portfolioIssues+' 个仓库读取失败或待核对，查看详情'"></button>
       <p class="portfolio-message" role="alert" x-show="s.childOpenError" x-text="s.childOpenError"></p>
-      <p class="portfolio-message" role="alert" x-show="s.discovery?.error" x-text="s.discovery?.error"></p>
+      <p class="portfolio-message" role="alert" x-show="s.discovery?.error" x-text="(s.discovery?.result?'重扫失败，以下为上次结果，请重新扫描。':'')+(s.discovery?.error||'')"></p>
       <div class="portfolio-empty" x-show="!s.discovery?.result&&!s.discovery?.error"><i data-lucide="search"></i><p role="status">正在扫描两层子目录…</p></div>
       <div class="portfolio-empty" x-show="s.discovery?.result&&!s.discovery.result.repositories.length">
         <i data-lucide="folder-open"></i><h3>尚未发现 Git 仓库</h3>
@@ -40,7 +42,7 @@
           <template x-for="(row, index) in portfolioVisibleRows" :key="row.relativePath">
             <tr :style="{'--row-index':Math.min(index,6)}">
               <th class="portfolio-identity" scope="row">
-                <button class="portfolio-repo" @click="openChild(projectId,row.relativePath,()=>openTimeline())" :disabled="openingChild"
+                <button class="portfolio-repo" @click="openChild(projectId,row.relativePath,()=>openTimeline())" :disabled="openingChild||s.discovery?.busy||!!s.discovery?.error"
                   :aria-label="'打开 '+row.relativePath+' 的提交时间线'" :title="row.relativePath+' · '+row.fullStatus">
                   <span class="portfolio-folder-glyph"><i data-lucide="folder-git-2"></i></span><span class="portfolio-repo-label"><strong x-text="row.name"></strong>
                     <small x-show="row.relativePath!==row.name" x-text="row.relativePath"></small>
@@ -49,11 +51,11 @@
                 </button>
               </th>
               <td class="portfolio-number"><span aria-hidden="true" class="portfolio-mobile-label">改动</span>
-                <button class="portfolio-count" x-show="row.loaded" :class="{'has-changes':row.summary?.files>0}" @click="openChildChanges(row.relativePath)" :disabled="openingChild" :aria-label="'查看 '+row.relativePath+' 的 '+row.summary?.files+' 个改动文件'"><span x-roll="row.summary?.files"></span></button>
+                <button class="portfolio-count" x-show="row.loaded" :class="{'has-changes':row.summary?.files>0}" @click="openChildChanges(row.relativePath)" :disabled="openingChild||s.discovery?.busy||!!s.discovery?.error" :aria-label="'查看 '+row.relativePath+' 的 '+row.summary?.files+' 个改动文件'"><span x-roll="row.summary?.files"></span></button>
                 <span class="portfolio-pending" x-show="!row.loaded" x-text="row.summary?.error?'读取失败':'读取中…'"></span>
               </td>
               <td class="portfolio-number"><span aria-hidden="true" class="portfolio-mobile-label">待推送</span>
-                <button class="portfolio-count" x-show="row.loaded" :class="{'has-ahead':row.pushCount>0}" @click="openChildSync(row.relativePath)" :disabled="openingChild" :aria-label="'查看 '+row.relativePath+' 的推送预览'"><span x-roll="row.pushCount??'待核对'"></span></button>
+                <button class="portfolio-count" x-show="row.loaded" :class="{'has-ahead':row.pushCount>0}" @click="openChildSync(row.relativePath)" :disabled="openingChild||s.discovery?.busy||!!s.discovery?.error" :aria-label="'查看 '+row.relativePath+' 的推送预览'"><span x-roll="row.pushCount??'待核对'"></span></button>
                 <span class="portfolio-pending" x-show="!row.loaded">待核对</span>
               </td>
               <td class="portfolio-origin"><span class="portfolio-evidence" :data-source="row.summary?.source" :class="{'portfolio-warning':row.summary?.error}" x-text="row.evidence"></span><time x-show="row.verifiedAt" x-text="row.verifiedAt"></time>

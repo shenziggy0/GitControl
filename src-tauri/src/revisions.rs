@@ -211,6 +211,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         let p = Project {
+            git_expected: true,
             id: "test".into(),
             name: "demo".into(),
             path: dir.path().canonicalize().unwrap(),

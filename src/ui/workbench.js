@@ -3,9 +3,40 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 export function workbenchSession() {
   return {
     commitDraft: '', commitError: '', commitBusy: false, commitUncertain: false, commitRequest: null, lastCommit: null,
-    summaries: {}, sync: null, pushCheck: null,
+    summaries: {}, summaryBusy:false, summaryTime:'', sync: null, pushCheck: null,
     snapshots: null, snapshotName: ''
   };
+}
+
+// Invalidate outstanding summary requests before scanning. A failed scan keeps the
+// last complete list and its timestamp, but it must not look like fresh evidence.
+export function activeChildScan(state){
+  const discovery=state?.discovery;
+  if(!discovery?.result?.scanId||discovery.busy||discovery.error||state.error)return null;
+  return discovery.result;
+}
+
+export function beginChildScan(state){
+  state.summaryToken=null;
+  state.summaryBusy=false;
+  state.discovery={busy:true,result:state.discovery?.result,error:''};
+  return state.discovery;
+}
+
+export function failChildScan(state,request,error){
+  if(state.discovery!==request)return;
+  state.summaryToken=null;
+  state.summaryBusy=false;
+  state.discovery={busy:false,result:request?.result,error:String(error)};
+}
+
+export function publishChildSummaries(state,token,next){
+  if(!token||token!==state.summaryToken||state.discovery?.busy||state.discovery?.error)return false;
+  state.summaries=next;
+  state.summaryTime=new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  state.summaryBusy=false;
+  state.summaryToken=null;
+  return true;
 }
 
 const repoKey = repository => repository.projectId || repository.parentProjectId + '/' + repository.relativePath;
@@ -34,7 +65,7 @@ export function workbench(compactLayout) {
 
 
   return {
-    searchScope: 'project', crossHits: [], crossBusy: false, crossFailures: 0,
+    searchLimit:12, searchRepository:'', crossErrors:[], searchScope: 'project', crossHits: [], crossBusy: false, crossFailures: 0,
     compactWorkbench: compactLayout.matches,
     get selectedFileCount() { return new Set(this.s.selected.map(file => file.path)).size; },
     get selectedText() {
@@ -100,22 +131,26 @@ export function workbench(compactLayout) {
     bytesLabel(bytes) {
       return bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
     },
-    async refreshSummaries(id, repositories) {
+    async refreshSummaries(id) {
       const state = this.sessions[id];
-      if (!state) return;
+      const scan=activeChildScan(state);
+      if (!scan) return;
       const token = crypto.randomUUID();
       state.summaryToken = token;
-      state.summaries = {};
+      // Keep the last complete snapshot visible until this batch is ready.
+      const next = {};
+      state.summaryBusy = true;
       const current = () => this.sessions[id] === state && state.summaryToken === token;
-      await limited(repositories, async child => {
+      await limited(scan.repositories, async child => {
         if (!current()) return;
         try {
-          const summary = await invoke('project_child_summary', { parentProjectId:id, relativePath:child.relativePath });
-          if (current()) state.summaries[child.relativePath] = summary;
+          const summary = await invoke('project_child_summary', { parentProjectId:id, scanId:scan.scanId, relativePath:child.relativePath });
+          if (current()) next[child.relativePath] = summary;
         } catch (error) {
-          if (current()) state.summaries[child.relativePath] = { error:String(error) };
+          if (current()) next[child.relativePath] = { error:String(error) };
         }
       });
+      if(current())publishChildSummaries(state,token,next);
     },
     openChildChanges(path) {
       return this.openChild(this.projectId, path, () => this.openReview());
@@ -170,11 +205,11 @@ export function workbench(compactLayout) {
       } catch (error) { state.commitError = String(error); }
       finally { state.commitBusy = false; }
     },
-    async suggestCommitMessage() {
+    async generateDraft(task) {
       const state = this.s;
       const id = this.projectId;
       if (!state.selected.length || state.running || state.commitBusy) return;
-      const startingDraft = state.commitDraft;
+      const startingDraft = task.startingDraft;
       const startingSelection = JSON.stringify(state.selected);
       const requestId = crypto.randomUUID();
       const events = new Channel();
@@ -184,9 +219,7 @@ export function workbench(compactLayout) {
       state.commitError = '';
       try {
         await invoke('agent_send', {
-          projectId:id, requestId, events, purpose:'commit_message', commitOid:null,
-          question:'根据所选差异写一条简洁中文 Git 提交说明。只输出一行说明。',
-          selected:state.selected.map(change => ({...change}))
+          projectId:id, requestId, events, ...task.request
         });
         if (state.commitDraft === startingDraft && JSON.stringify(state.selected) === startingSelection) {
           const line = draft.trim().split('\n')[0]?.replace(/^[`「"“]+|[`」"”]+$/g, '');
@@ -229,10 +262,10 @@ export function workbench(compactLayout) {
       if (!lookup || lookup.pending || lookup.error) return;
       const path = lookup.oldSide ? detail.patch.oldPath : detail.patch.newPath;
       const number = lookup.oldSide ? lookup.line.old : lookup.line.new;
-      this.openChat();
-      this.s.chatCommit = lookup.value?.commit.sha || null;
-      this.ask('请解释所选行的修改。区分提交说明中的事实和推测。\n文件：' + path +
-        '\n行号：' + number + '\n所选内容：' + lookup.line.text, 'explain_line');
+      const commit=lookup.value?.commit;
+      this.startAnalysis('explain_line','文件：'+path+'\n行号：'+number+'\n所选内容：'+lookup.line.text+
+        (commit?'\n来源提交：'+commit.sha+' '+commit.subject:'\n该行尚未提交。'),'',false,
+        [detail.file?.path,detail.file?.old,detail.patch.oldPath,detail.patch.newPath,lookup.value?.path].filter(Boolean));
     },
     async openSync(pushing) {
       const id = this.projectId;
@@ -297,6 +330,9 @@ export function workbench(compactLayout) {
       this.crossHits = [];
       this.crossBusy = false;
       this.crossFailures = 0;
+      this.crossErrors = [];
+      this.searchLimit = 12;
+      this.searchRepository = '';
       const query = this.query.trim();
       if (!this.palette || this.searchScope !== 'all' || !query) return;
       this.crossBusy = true;
@@ -306,16 +342,17 @@ export function workbench(compactLayout) {
       const matches = new Map();
       for (const project of this.projects) {
         const session = this.sessions[project.id];
-        if (session?.repo?.kind !== 'folder') matches.set(project.path, { projectId:project.id });
-        for (const child of session?.discovery?.result?.repositories || []) {
+        if ((session?.repo?.kind ?? this.cards[project.id]?.status?.kind) !== 'folder') matches.set(project.path, { projectId:project.id });
+        const scan=activeChildScan(session);
+        for (const child of scan?.repositories || []) {
           const path = project.path.replace(/\/$/, '') + '/' + child.relativePath;
-          if (!matches.has(path)) matches.set(path, { parentProjectId:project.id, relativePath:child.relativePath });
+          if (!matches.has(path)) matches.set(path, { parentProjectId:project.id, scanId:scan.scanId, relativePath:child.relativePath });
         }
       }
       const current = () => this.palette && this.searchScope === 'all' && searchVersion === version;
       const results = [];
-      let failures = 0;
-      await limited([...matches.values()], async repository => {
+      const failures = [];
+      await limited([...matches], async ([path,repository]) => {
         if (!current()) return;
         try {
           const response = await invoke('workspace_search', { repository, query });
@@ -325,15 +362,21 @@ export function workbench(compactLayout) {
             results.push({ key:repoKey(repository)+'/'+identity, repository, path:response.path,
               kind:response.label, location:this.searchLocation(response.path), label:hit.commit?.subject || ref?.name, commit:hit.commit, ref });
           }
-        } catch { failures++; }
+        } catch { failures.push(this.searchLocation(path)); }
       });
       if (!current()) return;
       const queryLower = query.toLowerCase();
       const exact = hit => Number(!!hit.commit?.sha.startsWith(queryLower));
       results.sort((a,b) => exact(b)-exact(a) || a.path.localeCompare(b.path) || a.label.localeCompare(b.label));
-      this.crossHits = results.slice(0, 12);
-      this.crossFailures = failures;
+      this.crossHits = results;
+      this.crossErrors = failures.sort();
+      this.crossFailures = failures.length;
       this.crossBusy = false;
+    },
+    get searchRepositories(){
+      const counts=new Map();
+      for(const hit of this.crossHits)counts.set(hit.path,(counts.get(hit.path)||0)+1);
+      return [...counts].map(([path,count])=>({path,count,label:this.searchLocation(path)}));
     },
     searchLocation(path) {
       const parent = this.projects.filter(project => path.startsWith(project.path.replace(/\/$/, '')+'/'))
@@ -352,7 +395,7 @@ export function workbench(compactLayout) {
         await this.selectProject(source.projectId, false);
         if (this.selectionVersion === version && this.projectId === source.projectId && this.active) show();
       } else {
-        await this.openChild(source.parentProjectId, source.relativePath, show);
+        await this.openChild(source.parentProjectId, source.relativePath, show,source.scanId);
       }
     },
     async showSnapshots() {

@@ -8,8 +8,22 @@ use tauri::{ipc::Channel, AppHandle, Manager, State};
 
 #[tauri::command]
 pub async fn repo_status(state: State<'_, App>, project_id: String) -> Result<git::Status> {
-    let p = state.project(&project_id)?;
-    background(move || git::status(&p)).await
+    let result = match state.project(&project_id) {
+        Ok(p) => {
+            let current = p.clone();
+            background(move || git::status(&p))
+                .await
+                .and_then(|status| {
+                    state.observe_kind(&current, &status.kind)?;
+                    Ok(status)
+                })
+        }
+        Err(error) => Err(error),
+    };
+    if !matches!(&result,Ok(status) if status.kind=="folder") {
+        state.scanned_children.lock().unwrap().remove(&project_id);
+    }
+    result
 }
 
 #[tauri::command]

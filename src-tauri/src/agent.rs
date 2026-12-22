@@ -2,6 +2,7 @@ mod answer;
 mod commit;
 mod discover;
 mod kind;
+pub(crate) mod outbound;
 
 pub use answer::answer;
 #[allow(unused_imports)]

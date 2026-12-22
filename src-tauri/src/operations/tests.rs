@@ -4,6 +4,7 @@ use Kind::*;
 fn init(path: PathBuf) -> Project {
     fs::create_dir_all(&path).unwrap();
     let p = Project {
+        git_expected: true,
         id: uuid::Uuid::new_v4().to_string(),
         name: "fixture".into(),
         path: path.canonicalize().unwrap(),

@@ -72,6 +72,10 @@
 <main id="gc-workspace" class="gc-workspace" x-ref="editor" tabindex="-1">
   <div class="gc-split" :class="{'with-chat':s.chatOpen}">
   <div class="gc-stage">
+  <div class="watch-warning" role="status" x-show="project && s.watchDegraded">
+    <span x-text="selectedProjectLabel+' 文件监听异常，每 15 秒刷新并重试。上次读取 '+(s.lastRead||'尚未成功')"></span>
+    <button class="prompt" :disabled="s.watchRetry" @click="retryWatcher()">立即重试</button>
+  </div>
   <div class="gc-workview" :hidden="!active || s.mode!=='history'"><!-- timeline --></div>
   <div class="gc-workview" :hidden="!active || s.mode!=='review'"><!-- review --></div>
   <div class="gc-workview" :hidden="s.repo?.kind!=='folder' || s.mode!=='history'"><!-- portfolio --></div>
@@ -191,6 +195,7 @@
 <footer class="statusbar gc-status">
   <i data-lucide="folder-git-2"></i><span class="status-path" :title="project?.path" x-text="project?.path.split('/').filter(Boolean).slice(-2).join(' / ') || (desktopApp?'本地工作空间':'浏览器预览')"></span><span class="grow"></span>
   <button x-show="active" @click="openTool('branches')" :title="remoteChecks.map(remoteText).join(' · ') || '未配置远端'"><i data-lucide="cloud"></i><span x-text="cloudStatus"></span></button>
+  <span x-show="project && s.lastRead" x-text="'上次读取 '+s.lastRead"></span>
   <span x-show="!project">尚未打开仓库</span>
   <span x-show="active"><i class="status-dot" :class="{'modified':fileCount}"></i><span x-show="fileCount"><span x-roll="fileCount"></span> 个改动文件</span><span x-show="!fileCount">工作区干净</span></span>
 </footer>
@@ -199,7 +204,7 @@
     <p class="gc-empty-repos" x-show="!projects.length">还没有添加仓库。</p>
     <div class="gc-repo-list"><template x-for="group in projectGroups" :key="group.project.id">
       <div><div class="project-row"><button class="tree project" :data-project-id="group.project.id" :aria-current="group.project.id===projectId?'page':false" @click="$refs.repoPicker.close();selectProject(group.project.id)" :title="group.project.path"><i data-lucide="folder-git-2"></i><span x-text="group.project.displayName"></span></button><button class="remove-project" :disabled="removalBusy" :aria-label="'从列表移除 '+group.project.displayName" title="从列表移除" @click="removeProject(group.project.id)"><i data-lucide="x"></i></button></div>
-      <template x-for="child in group.children" :key="child.path"><div class="project-row gc-child"><button class="tree project" :data-project-id="child.project?.id" :aria-current="child.project?.id===projectId?'page':false" @click="$refs.repoPicker.close();openChild(group.project.id,child.candidate.relativePath)" :title="child.path"><i data-lucide="folder-git-2"></i><span x-text="child.label"></span></button><button class="remove-project" :disabled="removalBusy" x-show="child.project" :aria-label="'从列表移除 '+child.label" @click="removeProject(child.project.id)"><i data-lucide="x"></i></button></div></template></div>
+      <template x-for="child in group.children" :key="child.path"><div class="project-row gc-child"><button class="tree project" :data-project-id="child.project?.id" :aria-current="child.project?.id===projectId?'page':false" @click="$refs.repoPicker.close();openChild(group.project.id,child.candidate.relativePath,null,child.scanId)" :title="child.path"><i data-lucide="folder-git-2"></i><span x-text="child.label"></span></button><button class="remove-project" :disabled="removalBusy" x-show="child.project" :aria-label="'从列表移除 '+child.label" @click="removeProject(child.project.id)"><i data-lucide="x"></i></button></div></template></div>
     </template></div>
     <div class="gc-remove-receipt" x-show="lastRemoval">
       <span role="status" x-text="lastRemoval?'已从列表移除「'+lastRemoval.name+'」':''"></span>
@@ -250,11 +255,21 @@
       <button class="prompt" :aria-pressed="searchScope==='project'" @click="changeSearchScope('project')">当前仓库</button>
       <button class="prompt" :aria-pressed="searchScope==='all'" @click="changeSearchScope('all')">所有项目</button>
     </div>
+    <div class="board-controls search-coverage" x-show="searchScope==='all' && searchRepositories.length>1">
+      <label>按仓库查看
+        <select x-model="searchRepository" @change="searchLimit=12;selectedSearchKey=null">
+          <option value="">全部匹配仓库</option>
+          <template x-for="row in searchRepositories" :key="row.path"><option :value="row.path" x-text="row.label+' ('+row.count+')'"></option></template>
+        </select>
+      </label>
+    </div>
+    <p class="search-coverage" role="status" x-show="searchResults.length && !crossBusy" x-text="'显示 '+matches.length+' / '+searchResults.length+(searchScope==='all'?' 项 · 已登记和已发现的仓库，每仓最多 120 项':' 项 · 当前已载入记录及项目')"></p>
     <div x-slide class="options" role="listbox" aria-label="搜索结果" id="search-options">
       <template x-for="m in matches" :key="m.key"><button type="button" role="option" tabindex="-1" :id="searchOptionId(m.key)" :aria-selected="selectedSearchKey===m.key" @click="choose(m.key)"><small x-text="m.kind"></small><span class="search-hit-label"><span x-text="m.label"></span><small x-show="m.location" :class="{'gc-project-path':m.project}" :title="m.path" x-text="m.location"></small></span><i data-lucide="corner-down-left"></i></button></template>
     </div>
     <p class="no-results" role="status" x-show="crossBusy||(!matches.length&&!crossFailures)" x-text="crossBusy?'正在搜索所有项目…':query?(searchScope==='project'?'当前仓库没有匹配的分支或提交':'所有项目中没有匹配结果'):'可按项目名、分支名或提交搜索。'"></p>
-    <p class="no-results" role="status" x-show="crossFailures" x-text="crossFailures+' 个仓库未能检索，已显示其余结果。'"></p>
+    <button class="prompt search-more" x-show="matches.length<searchResults.length" @click="expandResults()" x-text="'再显示 '+Math.min(24,searchResults.length-matches.length)+' 项'"></button>
+    <details class="search-coverage" x-show="crossFailures"><summary x-text="crossFailures+' 个仓库未能检索'"></summary><p x-text="crossErrors.join('、')"></p></details>
     <button class="prompt search-more" x-show="query.trim()&&!matches.length&&searchScope==='project'" @click="changeSearchScope('all')">在所有项目中搜索</button>
   </section>
 </dialog>

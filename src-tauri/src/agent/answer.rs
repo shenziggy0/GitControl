@@ -26,6 +26,7 @@ pub fn answer(
     canceled: &std::sync::atomic::AtomicBool,
 ) -> Result<Reply, String> {
     use std::sync::atomic::Ordering;
+    super::outbound::check_payload(prompt)?;
     let kind = cli.kind;
     let isolated = !matches!(
         kind,
@@ -54,11 +55,7 @@ pub fn answer(
                 "--settings",
                 r#"{"disableAllHooks":true}"#,
                 "--tools",
-                if kind == Kind::Claude {
-                    "Read,Grep,Glob"
-                } else {
-                    ""
-                },
+                "",
                 "--permission-mode",
                 "dontAsk",
                 "--max-turns",
@@ -489,6 +486,7 @@ mod answer_tests {
     fn installed_agents_answer_with_their_local_accounts() {
         let dir = tempfile::tempdir().unwrap();
         let project = Project {
+            git_expected: true,
             id: "agent-smoke".into(),
             name: "Agent smoke".into(),
             path: dir.path().to_path_buf(),

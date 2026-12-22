@@ -147,12 +147,18 @@ pub fn commit_context(p: &Project, oid: &str) -> Result<Value, String> {
     const DIFF_CHAR_LIMIT: usize = 1600;
     let commit = git::commit_summary(p, oid)?;
     let files = git::commit_files(p, oid)?;
+    // Reject protected names before reading any historical patch, including a rename source.
+    for file in &files {
+        super::outbound::check_text(&file["path"])?;
+    }
+    super::outbound::check_text(&commit.subject)?;
     let excerpts = files
         .iter()
         .take(DIFF_FILE_LIMIT)
         .map(|file| {
             let path = &file["path"];
             let diff = git::patch(p, Some(oid), path, "")?;
+            super::outbound::check_text(&diff)?;
             Ok(json!({"path":path, "patch":diff.chars().take(DIFF_CHAR_LIMIT).collect::<String>()}))
         })
         .collect::<Result<Vec<_>, String>>()?;

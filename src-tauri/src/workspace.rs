@@ -12,6 +12,9 @@ pub struct Project {
     pub id: String,
     pub path: PathBuf,
     pub name: String,
+    // Legacy entries did not record a kind. Once observed, a repo cannot silently become a folder.
+    #[serde(default, rename = "gitExpected")]
+    pub git_expected: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -23,9 +26,16 @@ pub struct Settings {
     pub selected: Option<String>,
     #[serde(default)]
     pub agent_kind: Option<agent::Kind>,
+    // Remember upgrades learned from legacy entries until the next successful settings write.
+    #[serde(skip)]
+    pub(crate) pending_kinds: bool,
     // Undo is scoped to this open window. The saved project list stays removed on restart.
     #[serde(skip)]
     removed: Vec<(usize, Project)>,
+    // Keep discovery identities for this session, never migrate or overwrite existing settings.
+    #[serde(skip)]
+    pub(crate) discovered:
+        std::collections::HashMap<String, crate::repository_identity::RepositoryIdentity>,
 }
 
 fn schema_version() -> u32 {
@@ -39,18 +49,33 @@ impl Default for Settings {
             projects: Vec::new(),
             selected: None,
             agent_kind: None,
+            pending_kinds: false,
             removed: Vec::new(),
+            discovered: Default::default(),
         }
     }
 }
 
 impl Settings {
+    pub(crate) fn learn_repository_kinds(&mut self) {
+        for project in &mut self.projects {
+            if !project.git_expected && fs::symlink_metadata(project.path.join(".git")).is_ok() {
+                project.git_expected = true;
+                self.pending_kinds = true;
+            }
+        }
+    }
     pub fn register(&mut self, path: PathBuf) -> Project {
-        if let Some(project) = self.projects.iter().find(|p| p.path == path) {
+        let git_expected = fs::symlink_metadata(path.join(".git")).is_ok();
+        if let Some(project) = self.projects.iter_mut().find(|p| p.path == path) {
+            project.git_expected |= git_expected;
             return project.clone();
         }
         if let Some(index) = self.removed.iter().position(|(_, p)| p.path == path) {
-            return self.reinsert(index);
+            self.removed[index].1.git_expected = git_expected;
+            let restored = self.reinsert(index);
+            self.discovered.remove(&restored.id);
+            return restored;
         }
         let name = path
             .file_name()
@@ -58,12 +83,35 @@ impl Settings {
             .to_string_lossy()
             .into_owned();
         let project = Project {
+            git_expected,
             id: uuid::Uuid::new_v4().to_string(),
             path,
             name,
         };
         self.projects.push(project.clone());
         project
+    }
+
+    pub(crate) fn register_verified(
+        &mut self,
+        path: PathBuf,
+        identity: crate::repository_identity::RepositoryIdentity,
+    ) -> Result<Project, String> {
+        if let Some(existing) = self.projects.iter().find(|p| p.path == path) {
+            if self
+                .discovered
+                .get(&existing.id)
+                .is_some_and(|old| old != &identity)
+            {
+                return Err("原项目已被替换，请先移除旧登记。".into());
+            }
+        }
+        let project = self.register(path);
+        if !project.git_expected {
+            return Err("Git 标记已丢失，请重新发现。".into());
+        }
+        self.discovered.insert(project.id.clone(), identity);
+        Ok(project)
     }
 
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
@@ -127,19 +175,43 @@ pub fn workflow_path(path: &Path, kind: Option<ProjectKind>) -> Result<PathBuf, 
     }
 }
 
-fn worktree_root(path: &Path) -> Result<Option<PathBuf>, String> {
-    git::read_at(path, &["rev-parse", "--show-toplevel"])
-        .ok()
-        .map(|root| {
-            PathBuf::from(root)
-                .canonicalize()
-                .map_err(|e| e.to_string())
-        })
-        .transpose()
+// Only the folder picker may resolve a subdirectory to its nearest enclosing worktree.
+// Stop at the first marker even if Git rejects it; do not fall through to an outer repo.
+pub(crate) fn worktree_root(path: &Path) -> Result<Option<PathBuf>, String> {
+    for candidate in path.ancestors() {
+        if candidate.file_name().is_some_and(|name| name == ".git") {
+            return Err("请选择工作树，不要选择 Git 元数据目录。".into());
+        }
+        let marker = match fs::symlink_metadata(candidate.join(".git")) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                if candidate.join("HEAD").is_file() && candidate.join("objects").is_dir() {
+                    return Err("此目录不是可操作的 Git 工作树。".into());
+                }
+                continue;
+            }
+            Err(err) => return Err(format!("无法核对 Git 标记：{err}")),
+        };
+        if !marker.is_dir() && !marker.is_file() {
+            return Err("不支持的 Git 标记。".into());
+        }
+        let raw = git::read_at(candidate, &["rev-parse", "--show-toplevel"])
+            .map_err(|_| "无法验证仓库，Git 元数据可能损坏或不可访问。".to_string())?;
+        let root = PathBuf::from(raw)
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        if root != candidate {
+            return Err("工作树根目录不匹配，请重新检查仓库。".into());
+        }
+        return Ok(Some(root));
+    }
+    Ok(None)
 }
 
 pub struct ChildScan {
     pub paths: Vec<PathBuf>,
+    pub identities:
+        std::collections::HashMap<PathBuf, crate::repository_identity::RepositoryIdentity>,
     pub unreadable_count: usize,
 }
 
@@ -179,6 +251,7 @@ pub fn scan_children(parent: &Path) -> Result<ChildScan, String> {
     let root = scan_root(parent)?;
     let mut scan = ChildScan {
         paths: Vec::new(),
+        identities: Default::default(),
         unreadable_count: 0,
     };
     scan_directory(&root, Path::new(""), 2, &mut scan)
@@ -207,7 +280,15 @@ fn scan_directory(
         }
         let child = relative.join(name);
         match child_worktree(&root.join(&child)) {
-            Ok(true) => scan.paths.push(child),
+            Ok(true) => {
+                match crate::repository_identity::RepositoryIdentity::read(&root.join(&child)) {
+                    Ok(id) => {
+                        scan.identities.insert(child.clone(), id);
+                        scan.paths.push(child);
+                    }
+                    Err(_) => scan.unreadable_count += 1,
+                }
+            }
             Ok(false) if levels > 1 => {
                 if scan_directory(root, &child, levels - 1, scan).is_err() {
                     scan.unreadable_count += 1;
@@ -259,6 +340,14 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
 }
 
 pub fn save<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String> {
+    save_checked(path, value, || Ok(()))
+}
+
+pub(crate) fn save_checked<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let dir = path.parent().ok_or("缺少数据目录")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut file = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
@@ -266,6 +355,8 @@ pub fn save<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String>
     file.flush()
         .and_then(|_| file.as_file().sync_all())
         .map_err(|e| e.to_string())?;
+    // Recheck after the potentially slow serialization and fsync, immediately before rename.
+    check()?;
     file.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }

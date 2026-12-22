@@ -5,8 +5,10 @@ mod app;
 mod commands;
 mod dashboard;
 mod desktop;
+mod discovery;
 mod git;
 mod operations;
+mod repository_identity;
 mod revisions;
 mod snapshots;
 mod terminal;
@@ -51,8 +53,9 @@ fn main() {
         })
         .setup(move |app| {
             let root = default_root.clone().unwrap_or(app.path().app_data_dir()?);
-            let settings =
+            let mut settings:Settings =
                 workspace::load(&root.join("settings.json")).map_err(std::io::Error::other)?;
+            settings.learn_repository_kinds();
             let remotes = workspace::load(&root.join("remotes.json")).unwrap_or_default();
             let journal =
                 workspace::load(&root.join("commits.json")).map_err(std::io::Error::other)?;
@@ -62,10 +65,13 @@ fn main() {
                 remotes: Mutex::new(remotes),
                 checking: Mutex::default(),
                 watcher: Mutex::default(),
+                discovery: Mutex::default(),
+                scanned_children: Mutex::default(),
                 terminal: Mutex::default(),
                 agents: Mutex::default(),
                 sessions: Mutex::default(),
                 installed_agents: Mutex::default(),
+                agent_preview: Mutex::default(),
                 agent_generation: AtomicU64::default(),
                 journal: Mutex::new(journal),
                 writes: Mutex::default(),
@@ -82,10 +88,13 @@ fn main() {
             desktop::global_search,
             desktop::desktop_status,
             commands::project::project_list,
+            discovery::discover_projects,
+            discovery::register_projects,
             commands::project::project_open,
             commands::project::project_scan_children,
             commands::project::project_open_child,
             commands::project::project_select,
+            commands::project::project_watch,
             commands::project::project_remove,
             commands::project::project_restore,
             commands::repo::repo_status,
@@ -114,6 +123,8 @@ fn main() {
             commands::agent::agent_select,
             commands::terminal::agent_login_open,
             commands::terminal::agent_terminal_open,
+            commands::agent::agent_prepare,
+            commands::agent::agent_discard_preview,
             commands::agent::agent_send,
             commands::agent::agent_cancel,
             workbench::repo_commit_selected,

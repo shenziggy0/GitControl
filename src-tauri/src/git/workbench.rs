@@ -218,6 +218,7 @@ pub struct SearchHit {
 }
 
 pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> {
+    const LIMIT: usize = 120;
     let query = query.trim();
     if query.is_empty() || query.len() > 240 {
         return Ok(Vec::new());
@@ -231,7 +232,7 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
         let candidates = read(p, &["rev-parse", &format!("--disambiguate={q}")])?;
         for oid in candidates.lines().take(24) {
             if let Ok(commit) = commit_summary(p, oid) {
-                if seen.insert(commit.sha.clone()) && hits.len() < 12 {
+                if seen.insert(commit.sha.clone()) && hits.len() < LIMIT {
                     hits.push(SearchHit {
                         branch: None,
                         cloud: false,
@@ -243,7 +244,7 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
     }
     for (namespace, cloud) in [("refs/heads", false), ("refs/remotes", true)] {
         for branch in parse_branches(&read(p, &["for-each-ref", format, namespace])?) {
-            if branch.name.to_lowercase().contains(&q) && hits.len() < 12 {
+            if branch.name.to_lowercase().contains(&q) && hits.len() < LIMIT {
                 hits.push(SearchHit {
                     branch: Some(branch),
                     cloud,
@@ -252,7 +253,7 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
             }
         }
     }
-    if hits.len() < 12 {
+    if hits.len() < LIMIT {
         let text = read(
             p,
             &[
@@ -262,7 +263,7 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
                 "-F",
                 &format!("--grep={query}"),
                 "-n",
-                "48",
+                "120",
                 COMMIT_FORMAT,
                 "--",
             ],
@@ -275,7 +276,7 @@ pub fn search_local(p: &Project, query: &str) -> Result<Vec<SearchHit>, String> 
                     commit: Some(commit),
                 });
             }
-            if hits.len() == 12 {
+            if hits.len() == LIMIT {
                 break;
             }
         }

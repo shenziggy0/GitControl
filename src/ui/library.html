@@ -4,6 +4,7 @@
       <h1 id="gc-home-title" tabindex="-1">仓库总览</h1>
       <button class="gc-guide-link gc-lift" x-show="!projects.length" @click="openGuide('open')"><i data-lucide="book-open"></i>工作流指南</button>
       <button class="gc-guide-link gc-lift" x-show="projects.length&&!reportOpen" @click="generateReport()"><i data-lucide="file-text"></i>开发报告</button>
+      <button class="gc-guide-link gc-lift" x-show="desktopApp&&!reportOpen" :disabled="choosingFolder" @click="findProjects()"><i data-lucide="search"></i>发现本机项目</button>
       <button class="primary gc-open-folder" x-show="projects.length" :disabled="choosingFolder" @click="addProject()"><i data-lucide="folder-open"></i>打开文件夹</button>
     </header>
 

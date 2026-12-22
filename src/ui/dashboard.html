@@ -1,14 +1,18 @@
 <section class="project-board" x-show="projects.length && !reportOpen" aria-label="我的项目">
   <div class="board-controls">
     <div class="board-filter" role="group" aria-label="项目筛选" x-slide>
-      <template x-for="f in [{key:'all',label:'全部'},{key:'favorite',label:'收藏'},{key:'changed',label:'有改动'},{key:'ahead',label:'待推送'}]" :key="f.key">
-        <button :aria-current="cardFilter===f.key?'page':false" @click="cardFilter=f.key" x-text="f.label"></button>
+      <template x-for="f in cardCounts" :key="f.key">
+        <button :aria-current="cardFilter===f.key?'page':false" :class="{'needs-attention':f.count && ['failed','unknown'].includes(f.key)}" @click="cardFilter=f.key"><span x-text="f.label"></span> <b x-roll="f.count"></b></button>
       </template>
     </div>
     <select aria-label="项目分组" x-model="cardGroup"><option value="">所有分组</option><template x-for="name in cardGroups" :key="name"><option :value="name" x-text="name"></option></template></select>
     <span class="grow"></span>
     <button class="gc-icon" :disabled="overviewBusy" @click="refreshCards()" aria-label="刷新项目" title="刷新项目"><i data-lucide="refresh-cw"></i></button>
     <button class="gc-manage-projects" @click="$refs.repoPicker.showModal()"><i data-lucide="settings-2"></i>管理仓库</button>
+  </div>
+  <div class="board-alert" role="status" x-show="attentionCount">
+    <span x-text="'本组有 '+attentionCount+' 个项目读取失败或待核对，筛选结果可能不完整。'"></span>
+    <button class="prompt" x-show="cardFilter!=='all'" @click="cardFilter='all'">显示全部</button>
   </div>
   <div class="board-row board-titles"><span>项目</span><span>当前分支</span><span>改动文件</span><span>待推送</span><span>最近提交</span></div>
   <template x-for="row in visibleCards" :key="row.id">
@@ -44,11 +48,16 @@
     <select aria-label="报告周期" x-model="reportLength" :disabled="reportBusy" @change="$nextTick(()=>generateReport())"><option value="1">日报</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select>
     <label>截至 <input type="date" x-model="reportEnd" :disabled="reportBusy" @change="$nextTick(()=>generateReport())"></label>
     <span class="grow"></span>
+    <select aria-label="按作者名称筛选" x-model="reportAuthor" :disabled="reportBusy" @change="$nextTick(()=>rebuildReport())">
+      <option value="">所有作者</option><template x-for="author in reportAuthors" :key="author"><option :value="author" x-text="author"></option></template>
+    </select>
+    <label><input type="checkbox" x-model="reportDedupe" :disabled="reportBusy" @change="$nextTick(()=>rebuildReport())">关联工作树去重</label>
     <button class="prompt" :disabled="!reportResult" @click="copyText(reportResult.text)" x-text="reportResult && copied===reportResult.text?'已复制':'复制报告'"></button>
     <button class="prompt" :disabled="!reportResult||exporting" @click="exportMarkdown(reportResult.text)">导出 Markdown</button>
-    <button class="primary" :disabled="!project||!reportResult||!!s.running" @click="startAnalysis('report',reportResult.text)">AI 总结</button>
+    <button class="primary" :disabled="!project||!reportResult||!!s.running" @click="summarizeReport()">AI 总结</button>
   </div>
-  <p class="board-note" x-text="'统计已添加仓库的全部本地分支，按本机提交时间计算 · '+(cardGroup||'所有分组')"></p>
+  <p class="board-note" x-text="'统计已添加仓库的全部本地分支，按本机提交时间计算 · '+(reportGroup||'所有分组')"></p>
+  <p class="board-note" x-show="reportResult" role="status" x-text="reportResult?.coverage"></p>
   <p x-show="reportBusy" role="status">正在读取提交记录…</p>
   <p class="field-error" x-show="reportError" x-text="reportError"></p>
   <template x-if="reportResult">
@@ -69,5 +78,30 @@
       <template x-for="editor in ['Finder','Visual Studio Code','Cursor']"><button type="button" class="prompt" @click="launchProject(editor)" x-text="editor+' ↗'"></button></template>
     </div>
     <div class="gc-repo-foot"><button type="button" class="prompt" @click="groupDraft=groupDraft.trim();updateMeta(projectEdit.id,{pinned:!projectEdit.pinned,group:groupDraft});$refs.editProject.close()" x-text="projectEdit?.pinned?'取消置顶':'置顶项目'"></button><button class="primary">保存分组</button></div>
+  </form>
+</dialog>
+<dialog class="scrim" x-ref="discoveryDialog" aria-labelledby="discovery-title" @cancel="if(discoverySaving)$event.preventDefault()">
+  <form class="settings-sheet gc-repos discovery-sheet" @submit.prevent="registerProjects()">
+    <div class="caption"><h2 id="discovery-title">发现本机项目</h2>
+      <button type="button" class="gc-icon" :disabled="discoverySaving" @click="$refs.discoveryDialog.close()" aria-label="关闭"><i data-lucide="x"></i></button>
+    </div>
+    <p class="board-note" x-text="discoveryPreview?.root"></p>
+    <p>最多向下五层，遇到 Git 仓库即停止。只登记勾选的仓库，不移动文件。</p>
+    <p role="status" class="board-note" x-text="(discoveryPreview?.items.length||0)+' 个候选 · 跳过 '+(discoveryPreview?.skipped||0)+' 个链接或排除目录 · '+(discoveryPreview?.unreadable||0)+' 项未能检查'"></p>
+    <p class="field-error" x-show="discoveryPreview?.limited">已达到深度或目录数量上限。可选择更小的目录继续发现。</p>
+    <div class="discovery-list">
+      <template x-for="(item,index) in discoveryPreview?.items||[]" :key="item.relative">
+        <label><input type="checkbox" :value="String(index)" x-model="discoverySelected" :disabled="!item.selectable||discoverySaving">
+          <span x-text="item.relative==='.'?'所选目录':item.relative"></span>
+          <small x-text="item.registered?'已登记':item.kind"></small>
+        </label>
+      </template>
+    </div>
+    <label class="board-controls">可选分组 <input x-model="discoveryGroup" :disabled="discoverySaving" maxlength="32" list="existing-groups" placeholder="例如学习工程"></label>
+    <p role="alert" class="field-error" x-show="discoveryError" x-text="discoveryError"></p>
+    <div class="gc-repo-foot">
+      <button class="prompt" type="button" :disabled="discoverySaving" @click="$refs.discoveryDialog.close()">取消</button>
+      <button class="primary" :disabled="!discoverySelected.length||discoverySaving" x-text="discoverySaving?'正在核对目录…':'登记所选 '+discoverySelected.length+' 个仓库'"></button>
+    </div>
   </form>
 </dialog>

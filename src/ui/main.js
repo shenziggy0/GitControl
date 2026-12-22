@@ -30,7 +30,7 @@ import { timeline, timelineSession } from './timeline.js';
 import { review, reviewSession } from './review.js';
 import { portfolio, portfolioSession } from './portfolio.js';
 import diffTemplate from './diff-panel.html?raw';
-import { workbench, workbenchSession } from './workbench.js';
+import { activeChildScan, beginChildScan, failChildScan, workbench, workbenchSession } from './workbench.js';
 import { mountGraph } from './graph.js';
 import { renderAgentMarkdown } from './markdown.js';
 import { showTerminal, closeTerminal, hasRunningTerminal, updateTerminalAppearance } from './terminal.js';
@@ -60,7 +60,7 @@ const groups = [
 function session() {
   return {
     mode:'history', tool:null, toolOrigin:'history', chatCommit:null, term:false, messages:[], draft:'', running:null, selected:[],
-    repo:null, discovery:null, remotes:{}, counts:{}, comparisonKey:null, comparisonError:'', error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, remoteGeneration:0, dirty:false, remoteDirty:false,
+    watchDegraded:false, watchRetry:false, lastRead:'', repo:null, discovery:null, remotes:{}, counts:{}, comparisonKey:null, comparisonError:'', error:'', refreshing:false, refreshTask:null, wantNetwork:false, refreshingRemote:false, remoteGeneration:0, dirty:false, remoteDirty:false,
     all:[], revision:0, graphBusy:false, historyKey:null,
     scope:'all', page:0, focusSha:null, focusSerial:0,
     ...workbenchSession(), ...timelineSession(), ...reviewSession(), ...portfolioSession(), ...operationsSession(), ...revisionSession()
@@ -129,14 +129,14 @@ Alpine.data('workspace',()=>Object.defineProperties({
     const projectsByPath=new Map(projects.map(project=>[project.path,project]));
     const owners=new Map();
     for (const parent of projects) {
-      const scan=this.sessions[parent.id]?.discovery?.result;
+      const scan=activeChildScan(this.sessions[parent.id]);
       for (const candidate of scan?.repositories||[]) {
         const path=parent.path.replace(/\/$/,'')+'/'+candidate.relativePath;
         const currentOwner=owners.get(path);
         if (!currentOwner||parent.path.length>currentOwner.parent.path.length) {
           const project=projectsByPath.get(path);
           const label=project && project.displayName!==project.name ? project.displayName : candidate.relativePath;
-          owners.set(path,{parent,candidate,project,path,label});
+          owners.set(path,{parent,candidate,project,path,label,scanId:scan.scanId});
         }
       }
     }
@@ -149,7 +149,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
     return projects.filter(project=>!owners.has(project.path)).map(project=>({
       project,
       children:(childrenByParent.get(project.id)||[]).sort((a,b)=>a.candidate.relativePath.localeCompare(b.candidate.relativePath)),
-      discovered:this.sessions[project.id]?.discovery?.result?.repositories.length
+      discovered:activeChildScan(this.sessions[project.id])?.repositories.length
     }));
   },
   get cloud(){return Object.values(this.s.remotes).flatMap(r=>r.refs)},
@@ -164,7 +164,18 @@ Alpine.data('workspace',()=>Object.defineProperties({
     Object.values(this.s.remotes).some(r=>r.timestamp&&!r.error&&ref.name.startsWith(r.name+'/')&&!r.refs.some(x=>x.name===ref.name)))},
   get changeGroups(){return groups.map(group=>({...group,files:(this.s.repo?.files||[]).filter(f=>f.group===group.id)}))},
   get fileCount(){return new Set((this.s.repo?.files||[]).map(f=>f.path)).size},
-  get matches(){return this.palette ? workspaceSearchHits(this) : [];},
+  get searchResults(){return this.palette ? workspaceSearchHits(this,Infinity) : [];},
+  get matches(){return this.searchResults.slice(0,this.searchLimit);},
+  expandResults(){
+    const first=this.searchResults[this.searchLimit];
+    this.searchLimit+=24;
+    if(!first)return;
+    this.selectedSearchKey=first.key;
+    this.$nextTick(()=>{
+      this.$refs.search.focus({preventScroll:true});
+      document.getElementById(this.searchOptionId(first.key))?.scrollIntoView({block:'nearest'});
+    });
+  },
   get selectedSearchHit(){
     const hits=this.matches;
     return hits.find(hit=>hit.key===this.selectedSearchKey)??hits[0];
@@ -202,12 +213,15 @@ Alpine.data('workspace',()=>Object.defineProperties({
     compactLayout.addEventListener('change', event => { this.compactWorkbench=event.matches; });
     if (!isTauri()) return;
     try {
+      await listen('watch-degraded',({payload})=>{
+        if(payload===this.projectId)this.s.watchDegraded=true;
+      });
+      setInterval(()=>{if(this.projectId && this.s.watchDegraded)void this.retryWatcher();},15000);
       await listen('workspace-changed',({payload})=>{if(payload===this.projectId)this.refresh(payload,false)});
       window.addEventListener('focus',()=>{
         if (!this.projectId) return;
         this.refresh(this.projectId,false);
-        const repositories=this.s.discovery?.result?.repositories;
-        if (repositories) this.refreshSummaries(this.projectId,repositories);
+        this.refreshSummaries(this.projectId);
       });
       const config=await invoke('project_list');
       this.projects=config.projects;
@@ -294,35 +308,57 @@ Alpine.data('workspace',()=>Object.defineProperties({
     if(this.active && this.s.mode==='history')this.restoreTimelinePosition();
     if(this.active && this.s.mode==='review')this.restoreReviewScroll();
     this.$nextTick(()=>this.syncTerminal(focusTerminal));
-    selectionQueue=selectionQueue.then(()=>invoke('project_select',{projectId:id})).catch(error=>this.report(error));
+    const selected=this.sessions[id];
+    selectionQueue=selectionQueue.then(async()=>{
+      selected.watchDegraded=!(await invoke('project_select',{projectId:id}));
+    }).catch(error=>{selected.watchDegraded=true;this.report(error);});
     await selectionQueue;
     if (this.projectId===id) await this.refresh(id,true);
+  },
+  async retryWatcher(){
+    const id=this.projectId, state=this.s, version=this.selectionVersion;
+    if(!id||state.watchRetry)return;
+    state.watchRetry=true;
+    try{
+      const ready=await invoke('project_watch',{projectId:id});
+      if(this.selectionVersion!==version||this.s!==state)return;
+      state.watchDegraded=!ready;
+    }catch{state.watchDegraded=true;}
+    finally{state.watchRetry=false;}
+    if(this.s!==state||this.selectionVersion!==version)return;
+    await this.refresh(id,false);
+    if(state.repo?.kind==='folder')await this.scanChildren(id);
   },
   async scanChildren(id){
     const s=this.sessions[id];
     if (s?.repo?.kind!=='folder'||s.discovery?.busy) return;
     s.childOpenError='';
-    s.discovery={busy:true,result:s.discovery?.result,error:''};
-    const request=s.discovery;
+    const request=beginChildScan(s);
     try {
       const result=await invoke('project_scan_children',{parentProjectId:id});
       if (this.sessions[id]===s&&s.discovery===request) {
         s.discovery={busy:false,result,error:''};
-        this.refreshSummaries(id,result.repositories);
+        s.error='';
+        this.refreshSummaries(id);
       }
     } catch(error) {
-      if (this.sessions[id]===s&&s.discovery===request) s.discovery={busy:false,result:null,error:String(error)};
+      if (this.sessions[id]===s) failChildScan(s,request,error);
     }
   },
-  async openChild(parentId,relativePath,after){
+  async openChild(parentId,relativePath,after,expectedScan){
     if (this.openingChild) return;
+    const scan=activeChildScan(this.sessions[parentId]);
+    if(!scan||(expectedScan&&expectedScan!==scan.scanId)||!scan.repositories.some(row=>row.relativePath===relativePath)){
+      this.report('子仓库清单已失效，请重新扫描。');
+      return;
+    }
     this.openingChild=true;
     this.notice='';
     const parent=this.sessions[parentId];
     if (parent) parent.childOpenError='';
     const version=this.selectionVersion;
     try {
-      const project=await invoke('project_open_child',{parentProjectId:parentId,relativePath});
+      const project=await invoke('project_open_child',{parentProjectId:parentId,relativePath,scanId:scan.scanId});
       this.rememberProject(project);
       if (this.selectionVersion===version) {
         await this.selectProject(project.id);
@@ -449,6 +485,7 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
       const sameVersion=!s.repo || (s.repo.branch===repository.branch && s.repo.head===repository.head);
       s.repo=repository;
+      s.lastRead=new Date().toLocaleTimeString('zh-CN',{hour12:false});
       if (!sameVersion || this.cards[id]?.status?.files!==new Set(repository.files.map(file=>file.path)).size) this.scheduleCards();
       const selected=sameVersion ? unchangedSelection(s.selected,repository.files) : [];
       if (!s.commitBusy && selected.length!==s.selected.length) s.commitError='部分已选改动发生变化，请查看差异后重新选择。';
@@ -456,14 +493,19 @@ Alpine.data('workspace',()=>Object.defineProperties({
       s.error='';
       for (const name of Object.keys(s.remotes)) if (!repository.remotes.includes(name)) delete s.remotes[name];
       if (repository.kind==='folder') {
-        if (!s.discovery) this.scanChildren(id);
-        else if (network && s.discovery.result) this.refreshSummaries(id,s.discovery.result.repositories);
+        if (!s.discovery||s.discovery.error) this.scanChildren(id);
+        else if (network && s.discovery.result) this.refreshSummaries(id);
       } else {
         s.discovery=null;
       }
       this.refreshReview(id);
       this.updateGraph(id);
-    } catch(error){s.error=String(error);s.repo=null;s.discovery=null;}
+    } catch(error){
+      if(this.sessions[id]!==s)return;
+      s.error=String(error);
+      if(s.repo?.kind==='folder' && s.discovery?.result)failChildScan(s,s.discovery,error);
+      else {s.repo=null;s.discovery=null;}
+    }
     if (repository?.kind==='git'&&network) this.refreshRemotes(id);
   },
   async refreshRemotes(id){
@@ -549,6 +591,9 @@ Alpine.data('workspace',()=>Object.defineProperties({
       this.crossHits=[];
       this.crossBusy=false;
       this.crossFailures=0;
+      this.crossErrors=[];
+      this.searchLimit=12;
+      this.searchRepository='';
       this.selectedSearchKey=null;
       this.palette=true;
       const dialog=this.$refs.searchDialog;
@@ -732,12 +777,14 @@ Alpine.data('workspace',()=>Object.defineProperties({
   },
   scrollChat(){this.$nextTick(()=>{const area=this.$refs.messages;if(area)area.scrollTop=area.scrollHeight;});},
   async ask(question,purpose=null,analysisTask=null){
-    const text=question.trim(), id=this.projectId, s=this.s;
+    const text=purpose?question:question.trim(), id=this.projectId, s=this.s;
     if(!text||!id||s.running||this.switchingAgent)return;
+    if(!analysisTask)return this.startAnalysis('chat',text);
     const requestId=crypto.randomUUID(), events=new Channel();
-    if(!analysisTask)s.draft='';
+    if(!purpose && s.draft.trim()===text)s.draft='';
+    const label=purpose?this.aiTasks[purpose].title:text;
     s.running=requestId;
-    s.messages.push({id:requestId+':user',who:'你',text:analysisTask?.label||text},{id:requestId+':assistant',who:'Agent',text:'',markdown:'',question:analysisTask?.label||text,analysis:!!analysisTask,links:[]});
+    s.messages.push({id:requestId+':user',who:'你',text:label},{id:requestId+':assistant',who:'Agent',text:'',markdown:'',question:label,analysis:!!purpose,links:[]});
     const answer=s.messages.at(-1);
     events.onmessage=event=>{
       if(event.kind==='started')answer.who=event.agent;
@@ -751,10 +798,13 @@ Alpine.data('workspace',()=>Object.defineProperties({
       }
       if(this.projectId===id)this.scrollChat();
     };
-    try {await invoke('agent_send',{projectId:id,requestId,question:text,selected:analysisTask?[]:s.selected,commitOid:analysisTask?null:s.chatCommit,purpose,events});}
-    catch(error){answer.text=String(error);}
+    try {await invoke('agent_send',{projectId:id,requestId,events,...analysisTask.request});}
+    catch(error){
+      answer.text=String(error);
+      if(!purpose&&analysisTask.text&&!s.draft)s.draft=text;
+    }
     finally{
-      if(analysisTask?.files.length)answer.links=this.reviewLinks(answer.markdown,analysisTask.files);
+      if(purpose==='audit')answer.links=this.reviewLinks(answer.markdown,analysisTask.files);
       s.running=null;
       if(this.projectId===id)this.scrollChat();
     }

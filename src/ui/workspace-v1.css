@@ -166,3 +166,34 @@ button.board-folder { color:var(--link); }
   .board-data button:last-of-type { grid-column:3/-1; }
   .board-data time { grid-column:1/-1; }
 }
+
+.board-alert,.watch-warning {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:9px 18px;
+  background:var(--amber-well); color:var(--ink); font-size:13px; overflow-wrap:anywhere;
+}
+.watch-warning { flex:none; justify-content:space-between; }
+.watch-warning span { flex:1; min-width:12ch; }
+.board-filter .needs-attention:not([aria-current=page]),.portfolio-panel .needs-attention { color:var(--amber); }
+.board-filter b { font-variant-numeric:tabular-nums; }
+.portfolio-filters[data-filter=issues]::before { visibility:hidden; }
+.portfolio-panel .needs-attention { margin:0 14px 10px; }
+.portfolio-page .summary-progress,.search-coverage {
+  font-size:13px; color:var(--secondary); margin:0; padding:4px 16px 10px; overflow-wrap:anywhere;
+}
+.summary-progress:empty { display:none; }
+.search-coverage summary { cursor:pointer; }
+.discovery-list { max-height:38vh; overflow:auto; margin-bottom:14px; }
+.discovery-list label {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  gap:10px; padding:10px 0; border-top:1px solid var(--line); overflow-wrap:anywhere;
+}
+.discovery-list small { color:var(--secondary); }
+.discovery-sheet .board-controls input { min-width:100px; }
+.board-controls input[type=checkbox] { min-height:0; flex:none; }
+@media (max-width:600px) {
+  .discovery-list label { grid-template-columns:auto minmax(0,1fr); }
+  .discovery-list small { grid-column:2; }
+  .board-filter { flex-wrap:wrap; }
+  .board-filter::before { display:none; }
+  .board-filter button[aria-current=page] { background:var(--surface); border-radius:7px; }
+}

@@ -8,12 +8,18 @@ impl Drop for WriteGuard<'_> {
 }
 
 pub(super) fn lock_write<'a>(app: &'a App, p: &Project) -> Result<WriteGuard<'a>> {
+    let guard = lock_registration(app, p)?;
+    app.project(&p.id)?;
+    Ok(guard)
+}
+
+pub(super) fn lock_registration<'a>(app: &'a App, p: &Project) -> Result<WriteGuard<'a>> {
     if !app.writes.lock().unwrap().insert(p.path.clone()) {
         return Err("当前仓库已有写入操作正在处理。".into());
     }
     let guard = WriteGuard(app, p.path.clone());
     // A queued operation may have resolved the project just before it was removed.
-    app.project(&p.id)?;
+    app.registered_project(&p.id)?;
     Ok(guard)
 }
 
@@ -77,6 +83,8 @@ pub(super) enum Repository {
     Child {
         #[serde(rename = "parentProjectId")]
         parent_id: String,
+        #[serde(rename = "scanId")]
+        scan_id: String,
         #[serde(rename = "relativePath")]
         relative_path: PathBuf,
     },
@@ -88,21 +96,24 @@ impl Repository {
             Self::Registered { project_id } => state.project(project_id),
             Self::Child {
                 parent_id,
+                scan_id,
                 relative_path,
             } => {
                 let parent = state.project(parent_id)?;
-                let path = workspace::open_child(&parent.path, relative_path)?;
-                if let Some(project) = state
+                let (path, _) = state.checked_child(&parent, relative_path, scan_id)?;
+                let registered = state
                     .settings
                     .lock()
                     .unwrap()
                     .projects
                     .iter()
                     .find(|p| p.path == path)
-                {
-                    return Ok(project.clone());
+                    .map(|p| p.id.clone());
+                if let Some(id) = registered {
+                    return state.project(&id);
                 }
                 Ok(Project {
+                    git_expected: true,
                     id: String::new(),
                     name: relative_path.to_string_lossy().into_owned(),
                     path,
@@ -117,16 +128,18 @@ pub async fn project_child_summary(
     app: AppHandle,
     parent_project_id: String,
     relative_path: PathBuf,
+    scan_id: String,
 ) -> Result<git::ChildSummary> {
     background(move || {
         let state = app.state::<App>();
         let p = Repository::Child {
             parent_id: parent_project_id,
+            scan_id,
             relative_path,
         }
         .resolve(&state)?;
         let cached = state.remotes.lock().unwrap().clone();
-        git::child_summary(&p, &cached)
+        state.read_summary(&p, &cached)
     })
     .await
 }
