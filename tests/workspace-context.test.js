@@ -14,8 +14,17 @@ function openRepository(path) {
   return git;
 }
 
+function makeCleanTempRoot(prefix, reserved) {
+  for (let i = 0; i < 20; i++) {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    if (!reserved.test(basename(dir))) return dir;
+    rmSync(dir, {recursive:true, force:true});
+  }
+  throw new Error('无法生成不含测试关键词的临时目录');
+}
+
 test('同名仓库通过最短路径区分，按完整路径和父目录查找保留输入顺序与上限', () => {
-  const root = mkdtempSync(join(tmpdir(), 'gitcontrol-projects-'));
+  const root = makeCleanTempRoot('gitcontrol-projects-', /api|tools|client/i);
   try {
     const suffixes = ['client/api', 'tools/api', 'mobile/tools/api', '服务目录/文档', 'archive'];
     const projects = suffixes.map((suffix, index) => {
