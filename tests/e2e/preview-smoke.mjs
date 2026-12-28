@@ -187,10 +187,11 @@ try {
     `document.querySelector(".gc-large-title")?.textContent === "多仓总览"`,
     { timeout: 12000, label: "刷新后首页" }
   );
-  check(
-    "theme persists across reload",
-    (await evaluate(`document.documentElement.getAttribute("data-theme")`)) === "dark"
+  await waitForExpr(
+    `document.documentElement.getAttribute("data-theme") === "dark"`,
+    { timeout: 5000, label: "刷新后主题恢复" }
   );
+  check("theme persists across reload", true);
   await evaluate(`document.querySelector('[aria-label="切换深色外观"]')?.click()`);
   await waitForExpr(`document.documentElement.getAttribute("data-theme") === "light"`);
   await evaluate(`(() => {
