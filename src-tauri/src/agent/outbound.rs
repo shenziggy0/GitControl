@@ -29,26 +29,78 @@ static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
+fn normalize_text(text: &str) -> String {
+    static UNICODE_BRACE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\+u\{([0-9a-fA-F]{1,6})\}").unwrap());
+    static UNICODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\+u([0-9a-fA-F]{4})").unwrap());
+    static HEX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\+x([0-9a-fA-F]{2})").unwrap());
+    static PERCENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"%([0-9a-fA-F]{2})").unwrap());
+    static ESCAPE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\\+(["'/nrt\\])"#).unwrap());
+    static INLINE_SLASH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"([a-zA-Z0-9_])\\+([a-zA-Z0-9_])").unwrap());
+
+    let fold_fullwidth = |s: &str| -> String {
+        s.chars()
+            .map(|c| match c {
+                '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+                '\u{3000}' => ' ',
+                _ => c,
+            })
+            .collect()
+    };
+
+    let decode_hex = |hex: &str| {
+        u32::from_str_radix(hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .unwrap_or(' ')
+            .to_string()
+    };
+
+    let mut current = fold_fullwidth(text);
+    for _ in 0..5 {
+        let s = UNICODE_BRACE.replace_all(&current, |c: &regex::Captures| decode_hex(&c[1]));
+        let s = UNICODE.replace_all(&s, |c: &regex::Captures| decode_hex(&c[1]));
+        let s = HEX.replace_all(&s, |c: &regex::Captures| decode_hex(&c[1]));
+        let s = PERCENT.replace_all(&s, |c: &regex::Captures| {
+            let byte = u8::from_str_radix(&c[1], 16).unwrap_or(b' ');
+            if byte.is_ascii() && !byte.is_ascii_control() {
+                (byte as char).to_string()
+            } else {
+                c[0].to_owned()
+            }
+        });
+        let s = ESCAPE.replace_all(&s, |c: &regex::Captures| match &c[1] {
+            "n" | "r" | "t" => " ".to_string(),
+            other => other.to_owned(),
+        });
+        let next = fold_fullwidth(&s);
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    // Strip stray obfuscating backslashes only after all escape sequences decoded.
+    INLINE_SLASH.replace_all(&current, "$1$2").into_owned()
+}
+
 pub(crate) fn check_text(text: &str) -> Result<()> {
     if SENSITIVE.is_match(text) {
         return Err(BLOCKED.into());
     }
-    // Historical snippets are JSON inside JSON. Check escaped keys before clipping the preview.
-    if text.contains('\\') {
-        static UNICODE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\\+u([0-9a-fA-F]{4})").unwrap());
-        static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\+(["'/nrt])"#).unwrap());
-        let decoded = UNICODE.replace_all(text, |c: &regex::Captures| {
-            u32::from_str_radix(&c[1], 16)
-                .ok()
-                .and_then(char::from_u32)
-                .unwrap_or(' ')
-                .to_string()
-        });
-        let normalized = ESCAPE.replace_all(&decoded, |c: &regex::Captures| match &c[1] {
-            "n" | "r" | "t" => " ".to_string(),
-            _ => c[1].to_owned(),
-        });
+    // Historical snippets are JSON inside JSON, and obfuscated keys may use nested escapes,
+    // URL encoding, or fullwidth ASCII. Decode up to a fixed point before matching rules.
+    if text.contains('\\')
+        || text.contains('%')
+        || text
+            .chars()
+            .any(|c| matches!(c, '\u{FF01}'..='\u{FF5E}' | '\u{3000}'))
+    {
+        let normalized = normalize_text(text);
         if SENSITIVE.is_match(&normalized) {
             return Err(BLOCKED.into());
         }
@@ -378,5 +430,117 @@ mod tests {
         let mut oversized = request(None);
         oversized.material.question = long;
         assert!(oversized.material.validate().is_err());
+    }
+
+    #[test]
+    fn closes_obfuscated_and_boundary_counterexamples() {
+        for data in [
+            "{\"\\u005cu0074oken\":\"example\"}",
+            "{\"tok\\u{0065}n\":\"example\"}",
+            "{\"\\x74oken\":\"example\"}",
+            "api%5fkey=mysecretvalue",
+            "see <config/prod.pem>",
+            "file: .env#local",
+            "path: config/credentials.toml",
+            "key sk-1234567890abcde",
+            "AKIAIOSFODNN7EXAMPLE",
+            "glpat-1234567890abcdef1234",
+            "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ==",
+            "see \u{ff41}pi_key=secret123",
+            "{\"t\\\\oken\":\"example\"}",
+        ] {
+            assert!(check_text(data).is_err(), "expected BLOCKED for {data:?}");
+        }
+        assert!(check_text("{\"token\":\"\"}").is_ok());
+        assert!(check_text("描述 api_key 和 token 的用法，未设置值").is_ok());
+    }
+
+    #[test]
+    fn property_encoded_secrets_are_blocked_and_ticket_state_machine_holds() {
+        let mut seed: u64 = 0x5EED_CAFE_1234_5678;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed
+        };
+        let keys = ["token", "api_key", "password", "client_secret", "accessToken"];
+        for _ in 0..200 {
+            let key = keys[(next() as usize) % keys.len()];
+            let val = format!("v{:x}", next() & 0xffff_ffff);
+            let mut chars: Vec<char> = key.chars().collect();
+            let pos = (next() as usize) % chars.len();
+            let target = chars[pos];
+            let encoded = match next() % 5 {
+                0 => format!("\\u{:04x}", target as u32),
+                1 => format!("\\u005cu{:04x}", target as u32),
+                2 => format!("\\u{{{:x}}}", target as u32),
+                3 => format!("\\x{:02x}", target as u32),
+                _ => format!("%{:02x}", target as u32),
+            };
+            let mut built = String::new();
+            for (i, ch) in chars.drain(..).enumerate() {
+                if i == pos {
+                    built.push_str(&encoded);
+                } else if next() % 4 == 0 && ch.is_ascii_graphic() {
+                    built.push(char::from_u32(ch as u32 + 0xFEE0).unwrap());
+                } else {
+                    built.push(ch);
+                }
+            }
+            let payload = format!("{{\"{built}\":\"{val}\"}}");
+            assert!(
+                check_text(&payload).is_err(),
+                "property failed (seed={seed}): {payload:?}"
+            );
+        }
+
+        // Property: randomized prepare/discard/consume sequences allow at most one consume per issued id.
+        let mut slot = None;
+        let mut live_id: Option<String> = None;
+        let base_text = request(Some("report")).material.question;
+        for _ in 0..300 {
+            match next() % 4 {
+                0 => {
+                    let preview = Ticket::prepare(request(Some("report")), &base_text)
+                        .unwrap()
+                        .issue(&mut slot);
+                    live_id = Some(preview.id);
+                }
+                1 => {
+                    let id = if next() % 2 == 0 {
+                        live_id.as_deref().unwrap_or("none")
+                    } else {
+                        "stale-id"
+                    };
+                    Ticket::discard(&mut slot, id);
+                    if Some(id) == live_id.as_deref() {
+                        live_id = None;
+                    }
+                }
+                _ => {
+                    let id = live_id.clone().unwrap_or_else(|| "missing".into());
+                    let mut binding = request(Some("report"));
+                    let tamper = next() % 5;
+                    let mut confirmed = base_text.clone();
+                    let mut fresh = base_text.clone();
+                    match tamper {
+                        0 => {}
+                        1 => binding.generation += 1,
+                        2 => confirmed.push('!'),
+                        3 => fresh.push('!'),
+                        _ => binding.project = "other".into(),
+                    }
+                    let res = Ticket::consume(&mut slot, &id, &binding, &confirmed, &fresh);
+                    if live_id.is_some() && tamper == 0 {
+                        assert_eq!(res.unwrap(), base_text);
+                    } else {
+                        assert!(res.is_err());
+                    }
+                    // Either way, matching id is no longer consumable.
+                    if live_id.as_deref() == Some(id.as_str()) {
+                        live_id = None;
+                    }
+                }
+            }
+        }
     }
 }

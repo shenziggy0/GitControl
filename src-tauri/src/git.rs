@@ -127,6 +127,8 @@ fn run_git(
     let out = thread::spawn(move || drain(&mut stdout));
     let err = thread::spawn(move || drain(&mut stderr));
     let start = Instant::now();
+    let mut delay = Duration::from_micros(200);
+    let max_delay = Duration::from_millis(12);
     let status = loop {
         if let Some(code) = child.try_wait().map_err(|e| e.to_string())? {
             break code;
@@ -138,7 +140,8 @@ fn run_git(
             let _ = child.wait();
             return Err("Git 命令超时。".into());
         }
-        thread::sleep(Duration::from_millis(12));
+        thread::sleep(delay);
+        delay = (delay * 2).min(max_delay);
     };
     let (text, truncated) = out
         .join()
@@ -235,74 +238,134 @@ fn file_stamp(path: &Path) -> String {
         })
         .unwrap_or_default()
 }
+fn parse_branch_groups(text: &str) -> (Vec<Branch>, Vec<Branch>) {
+    let mut local = Vec::new();
+    let mut tracking = Vec::new();
+    for line in text.lines() {
+        let cols: Vec<_> = line.split('\0').collect();
+        if cols.len() != 6 || !cols[5].is_empty() {
+            continue;
+        }
+        let (is_local, name) = if let Some(name) = cols[0].strip_prefix("refs/heads/") {
+            (true, name)
+        } else if let Some(name) = cols[0].strip_prefix("refs/remotes/") {
+            (false, name)
+        } else {
+            continue;
+        };
+        let branch = Branch {
+            name: name.into(),
+            oid: cols[1].into(),
+            remote: cols[2].into(),
+            merge: cols[3].into(),
+            upstream: cols[4].into(),
+        };
+        if is_local {
+            local.push(branch);
+        } else {
+            tracking.push(branch);
+        }
+    }
+    (local, tracking)
+}
 fn parse_branches(text: &str) -> Vec<Branch> {
-    text.lines()
-        .filter_map(|line| {
-            let cols: Vec<_> = line.split('\0').collect();
-            if cols.len() != 6 {
-                return None;
-            }
-            let name = cols[0]
-                .strip_prefix("refs/heads/")
-                .or_else(|| cols[0].strip_prefix("refs/remotes/"))?;
-            if !cols[5].is_empty() {
-                return None;
-            }
-            Some(Branch {
-                name: name.into(),
-                oid: cols[1].into(),
-                remote: cols[2].into(),
-                merge: cols[3].into(),
-                upstream: cols[4].into(),
-            })
-        })
-        .collect()
+    let (mut local, tracking) = parse_branch_groups(text);
+    local.extend(tracking);
+    local
 }
 fn read_tags(project: &Project) -> Result<Vec<Tag>, String> {
-    let format = "--format=%(refname:strip=2)%00%(objectname)";
-    let refs = read(project, &["for-each-ref", format, "refs/tags"])?;
     let invalid = || "无法读取 Git 标签。".to_owned();
-    let mut names = Vec::new();
+    let fast_format = "--format=%(refname:strip=2)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)";
+    // Healthy repositories resolve and peel all tags in one call. If any tag object is missing,
+    // git for-each-ref fails when asked for %(objecttype), so fall back to batch-check.
+    let (refs, inline_types) = match read(project, &["for-each-ref", fast_format, "refs/tags"]) {
+        Ok(refs) => (refs, true),
+        Err(_) => (
+            read(
+                project,
+                &["for-each-ref", "--format=%(refname:strip=2)%00%(objectname)", "refs/tags"],
+            )?,
+            false,
+        ),
+    };
+    let mut tags = Vec::new();
+    let mut pending = Vec::new();
     let mut input = String::new();
     for line in refs.lines() {
-        let (name, oid) = line.split_once('\0').ok_or_else(invalid)?;
+        let (name, oid, kind, peeled_oid, peeled_kind) = if inline_types {
+            let mut cols = line.splitn(5, '\0');
+            (
+                cols.next().ok_or_else(invalid)?,
+                cols.next().ok_or_else(invalid)?,
+                cols.next().ok_or_else(invalid)?,
+                cols.next().ok_or_else(invalid)?,
+                cols.next().ok_or_else(invalid)?,
+            )
+        } else {
+            let (name, oid) = line.split_once('\0').ok_or_else(invalid)?;
+            (name, oid, "", "", "")
+        };
         if !valid_oid(oid) {
             return Err(invalid());
         }
-        names.push(name);
-        // Peel all annotated tag layers. Git reports missing objects per input.
-        input.push_str(oid);
-        input.push_str("^{}\n");
+        match (kind, peeled_kind) {
+            ("commit", _) => tags.push(Tag {
+                name: name.to_owned(),
+                oid: Some(oid.to_owned()),
+                unavailable: false,
+            }),
+            ("tree" | "blob", _) => tags.push(Tag {
+                name: name.to_owned(),
+                oid: None,
+                unavailable: false,
+            }),
+            ("tag", "commit") if valid_oid(peeled_oid) => tags.push(Tag {
+                name: name.to_owned(),
+                oid: Some(peeled_oid.to_owned()),
+                unavailable: false,
+            }),
+            ("tag", "tree" | "blob") if valid_oid(peeled_oid) => tags.push(Tag {
+                name: name.to_owned(),
+                oid: None,
+                unavailable: false,
+            }),
+            _ => {
+                // Missing objects or tags that could not be peeled inline are verified via cat-file.
+                let idx = tags.len();
+                tags.push(Tag {
+                    name: name.to_owned(),
+                    oid: None,
+                    unavailable: true,
+                });
+                pending.push(idx);
+                input.push_str(oid);
+                input.push_str("^{}\n");
+            }
+        }
     }
-    if names.is_empty() {
-        return Ok(Vec::new());
+    if pending.is_empty() {
+        return Ok(tags);
     }
 
     let mut cmd = git_cmd(&project.path);
     cmd.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]);
     let output = output_with_input(cmd, 15, &input)?;
     let targets = output.lines();
-    if targets.clone().count() != names.len() {
+    if targets.clone().count() != pending.len() {
         return Err(invalid());
     }
-    names
-        .into_iter()
-        .zip(targets)
-        .map(|(name, target)| {
-            let (oid, kind) = target.split_once(' ').ok_or_else(invalid)?;
-            let (oid, unavailable) = match kind {
-                "commit" if valid_oid(oid) => (Some(oid.to_owned()), false),
-                "tree" | "blob" if valid_oid(oid) => (None, false),
-                "missing" => (None, true),
-                _ => return Err(invalid()),
-            };
-            Ok(Tag {
-                name: name.to_owned(),
-                oid,
-                unavailable,
-            })
-        })
-        .collect()
+    for (idx, target) in pending.into_iter().zip(targets) {
+        let (oid, kind) = target.split_once(' ').ok_or_else(invalid)?;
+        let (oid, unavailable) = match kind {
+            "commit" if valid_oid(oid) => (Some(oid.to_owned()), false),
+            "tree" | "blob" if valid_oid(oid) => (None, false),
+            "missing" => (None, true),
+            _ => return Err(invalid()),
+        };
+        tags[idx].oid = oid;
+        tags[idx].unavailable = unavailable;
+    }
+    Ok(tags)
 }
 
 pub fn status(project: &Project) -> Result<Status, String> {
@@ -447,8 +510,12 @@ fn status_with_tags(project: &Project, include_tags: bool) -> Result<Status, Str
         }
     }
     let format="--format=%(refname)%00%(objectname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:short)%00%(symref)";
-    status.local = parse_branches(&read(project, &["for-each-ref", format, "refs/heads"])?);
-    status.tracking = parse_branches(&read(project, &["for-each-ref", format, "refs/remotes"])?);
+    let (local, tracking) = parse_branch_groups(&read(
+        project,
+        &["for-each-ref", format, "refs/heads", "refs/remotes"],
+    )?);
+    status.local = local;
+    status.tracking = tracking;
     if include_tags {
         match read_tags(project) {
             Ok(tags) => status.tags = tags,
@@ -849,3 +916,73 @@ pub use commit::commit;
 
 mod workbench;
 pub use workbench::*;
+
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+
+    #[test]
+    fn property_read_patch_bounds_lines_columns_and_utf8() {
+        let mut seed: u64 = 0x1234_5678_9ABC_DEF0;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            seed
+        };
+        let alphabet = ['a', '中', '🌍', ' ', '+', '-', '\t'];
+        for _ in 0..80 {
+            let line_count = (next() % 520) as usize;
+            let mut input = String::new();
+            let mut expected_truncated = line_count > 500;
+            for i in 0..line_count {
+                if i > 0 {
+                    input.push('\n');
+                }
+                let cols = if next() % 10 == 0 {
+                    1201 + (next() % 600) as usize
+                } else {
+                    (next() % 80) as usize
+                };
+                if i < 500 && cols > 1200 {
+                    expected_truncated = true;
+                }
+                for _ in 0..cols {
+                    input.push(alphabet[(next() as usize) % alphabet.len()]);
+                }
+            }
+            let (out, truncated) = read_patch(&mut input.as_bytes()).unwrap();
+            let out_lines: Vec<&str> = if out.is_empty() && line_count == 0 {
+                vec![]
+            } else {
+                out.split('\n').collect()
+            };
+            assert!(out_lines.len() <= 500, "lines={} > 500", out_lines.len());
+            for (idx, line) in out_lines.iter().enumerate() {
+                assert!(
+                    line.chars().count() <= 1200,
+                    "line {idx} len={} > 1200",
+                    line.chars().count()
+                );
+            }
+            assert_eq!(truncated, expected_truncated);
+            if line_count > 1 && line_count <= 500 {
+                assert_eq!(out_lines.len(), line_count);
+            }
+        }
+    }
+
+    #[test]
+    fn property_parse_branch_groups_partitions_heads_and_remotes() {
+        let raw = [
+            "refs/heads/main\0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0origin\0refs/heads/main\0origin/main\0",
+            "refs/remotes/origin/main\0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0\0\0\0",
+            "refs/remotes/origin/HEAD\0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0\0\0\0refs/remotes/origin/main",
+            "refs/tags/v1\0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0\0\0\0",
+        ]
+        .join("\n");
+        let (local, tracking) = parse_branch_groups(&raw);
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].name, "main");
+        assert_eq!(tracking.len(), 1);
+        assert_eq!(tracking[0].name, "origin/main");
+    }
+}

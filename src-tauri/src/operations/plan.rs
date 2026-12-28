@@ -104,6 +104,10 @@ pub(super) fn protect_checkout(p: &Project, kind: Kind, plan: &Plan, planning: b
     let ignored = run(
         p,
         &[
+            "-c",
+            "core.precomposeunicode=true",
+            "-c",
+            "core.fsmonitor=false",
             "ls-files",
             "--others",
             "--ignored",
@@ -140,20 +144,36 @@ pub(super) fn protect_checkout(p: &Project, kind: Kind, plan: &Plan, planning: b
         }
         Ok(())
     };
-    let check_tree = |tree: &str| check(run(p, &["ls-tree", "-r", "-z", "--name-only", tree])?);
+    let check_tree = |tree: &str| {
+        check(run(
+            p,
+            &[
+                "-c",
+                "core.precomposeunicode=true",
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                tree,
+            ],
+        )?)
+    };
     check_tree(oid)?;
     if matches!(kind, Kind::Rebase) {
         let from = &plan.backup.as_ref().ok_or(STALE)?.oid;
         check(run(
             p,
             &[
+                "-c",
+                "core.precomposeunicode=true",
                 "log",
                 "--format=",
                 "--no-show-signature",
                 "--name-only",
                 "-z",
                 "--no-renames",
-                "--no-merges",
+                "-m",
+                "--first-parent",
                 "--root",
                 &format!("{oid}..{from}"),
                 "--",

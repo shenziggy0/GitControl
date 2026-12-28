@@ -1,4 +1,4 @@
 {
-  "path": "(?:(?:^|[/\\\\\\s\"'‘“:=：])(?:\\.env(?:\\.[^/\\\\\\s\"']*)?|id_(?:rsa|dsa|ed25519|ecdsa)|\\.npmrc|\\.netrc|\\.git-credentials|credentials(?:\\.json)?|[^/\\\\\\s\"']+\\.(?:pem|key|p12|pfx)))(?:$|[\\s\"'/\\\\:：,，;；\\])}])",
-  "secret": "-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:^|[^a-z0-9])(?:api[_-]?key|password|passwd|passphrase|(?:client[_-]?)?secret|private[_-]?key|(?:access[_-]?|refresh[_-]?|auth[_-]?|id[_-]?)?token|authorization)[\"']?\\s*[:=]\\s*(?:\"\\s*[^\\s\"]|'\\s*[^\\s']|[^\\s\"'{}\\[\\],])|\\b(?:gh[pousr]_|github_pat_|sk-)[a-z0-9_-]{16,}|\\bbearer\\s+[a-z0-9_.+/=-]{8,}"
+  "path": "(?:(?:^|[/\\\\\\s\"'‘“:=：<>])(?:\\.env(?:\\.[^/\\\\\\s\"'#?]*)?|id_(?:rsa|dsa|ed25519|ecdsa)|\\.npmrc|\\.netrc|\\.git-credentials|credentials(?:\\.(?:json|toml|ya?ml|ini|env))?|[^/\\\\\\s\"'<>]+\\.(?:pem|key|p12|pfx)))(?:$|[\\s\"'/\\\\:：,，;；\\])}>#?])",
+  "secret": "-----BEGIN [A-Z ]*PRIVATE KEY-----|ls0tls1crudjti[a-z0-9+/=]{8,}|(?:^|[^a-z0-9])(?:api[_-]?key|password|passwd|passphrase|(?:client[_-]?)?secret|private[_-]?key|(?:access[_-]?|refresh[_-]?|auth[_-]?|id[_-]?)?token|authorization)[\"']?\\s*[:=]\\s*(?:\"\\s*[^\\s\"]|'\\s*[^\\s']|[^\\s\"'{}\\[\\],])|\\b(?:gh[pousr]_|github_pat_|glpat-|sk-)[a-z0-9_-]{12,}|\\bakia[0-9a-z]{16}\\b|\\bbearer\\s+[a-z0-9_.+/=-]{8,}"
 }

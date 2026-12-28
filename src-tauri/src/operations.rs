@@ -292,6 +292,8 @@ fn write(p: &Project, args: &[String]) -> Result<String> {
         "-c",
         "core.editor=true",
         "-c",
+        "core.fsmonitor=false",
+        "-c",
         "rebase.updateRefs=false",
         "-c",
         "submodule.recurse=false",

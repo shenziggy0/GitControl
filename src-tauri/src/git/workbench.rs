@@ -199,7 +199,7 @@ pub fn line_origin(p: &Project, oid: &str, path: &str, line: u32) -> Result<Line
 }
 
 pub fn index_line_origin(p: &Project, path: &str, line: u32) -> Result<Option<LineOrigin>, String> {
-    if status(p)?.head.is_none() {
+    if snapshot_head(p)?.is_none() {
         return Ok(None);
     }
     let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;

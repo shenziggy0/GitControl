@@ -15,10 +15,41 @@ const sensitiveValue=new RegExp(rules.secret,'i');
 export function protectedPath(file){
   return [file.path,file.old].some(path=>path && sensitivePath.test(path));
 }
+function normalizeSensitiveText(text){
+  let current=[...text].map(ch=>{
+    const code=ch.codePointAt(0);
+    if(code>=0xff01&&code<=0xff5e)return String.fromCharCode(code-0xfee0);
+    return code===0x3000?' ':ch;
+  }).join('');
+  for(let i=0;i<5;i++){
+    const next=current
+      .replace(/\\+u\{([0-9a-f]{1,6})\}/gi,(_,hex)=>{
+        const cp=parseInt(hex,16);
+        return cp<=0x10ffff?String.fromCodePoint(cp):' ';
+      })
+      .replace(/\\+u([0-9a-f]{4})/gi,(_,hex)=>String.fromCharCode(parseInt(hex,16)))
+      .replace(/\\+x([0-9a-f]{2})/gi,(_,hex)=>String.fromCharCode(parseInt(hex,16)))
+      .replace(/%([0-9a-f]{2})/gi,(m,hex)=>{
+        const byte=parseInt(hex,16);
+        return byte>=0x20&&byte<=0x7e?String.fromCharCode(byte):m;
+      })
+      .replace(/\\+(["'/\\])/g,'$1')
+      .replace(/\\+[nrt]/g,' ');
+    const folded=[...next].map(ch=>{
+      const code=ch.codePointAt(0);
+      if(code>=0xff01&&code<=0xff5e)return String.fromCharCode(code-0xfee0);
+      return code===0x3000?' ':ch;
+    }).join('');
+    if(folded===current)break;
+    current=folded;
+  }
+  return current.replace(/([a-z0-9_])\\+([a-z0-9_])/gi,'$1$2');
+}
 export function hasSensitiveText(text){
-  const normalized=text.replace(/\\+u([0-9a-f]{4})/gi,(_,hex)=>String.fromCharCode(parseInt(hex,16)))
-    .replace(/\\+(["'/])/g,'$1').replace(/\\+[nrt]/g,' ');
-  return [text,normalized].some(value=>sensitivePath.test(value)||sensitiveValue.test(value));
+  if(sensitivePath.test(text)||sensitiveValue.test(text))return true;
+  if(!/[\\%\u3000\uff01-\uff5e]/.test(text))return false;
+  const normalized=normalizeSensitiveText(text);
+  return sensitivePath.test(normalized)||sensitiveValue.test(normalized);
 }
 
 export function auditInput(patches, draft=false){

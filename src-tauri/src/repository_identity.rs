@@ -155,10 +155,12 @@ fn record_directory(
         let path = entry.map_err(|_| STALE)?.path();
         if matches!(
             path.extension().and_then(|v| v.to_str()),
-            Some("pack" | "idx" | "ref" | "log")
+            Some("pack" | "idx" | "rev" | "bitmap" | "mtimes" | "ref" | "log")
         ) || path.ends_with("multi-pack-index")
         {
             files.insert(path.clone(), file_state(&path)?);
+        } else if path.ends_with("multi-pack-index.d") {
+            record_directory(&path, files)?;
         }
     }
     Ok(())
