@@ -24,6 +24,8 @@ jobs:
       - run: npm ci
       - name: 前端测试
         run: node --test tests/*.test.js
+      - name: 浏览器 E2E（Chrome/CDP）
+        run: npm run test:e2e
       - name: 前端构建
         run: npm run build
 

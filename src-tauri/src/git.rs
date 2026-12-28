@@ -725,6 +725,125 @@ pub fn history(p: &Project, tips: &[String]) -> Result<Vec<Commit>, String> {
         .collect())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPage {
+    pub commits: Vec<Commit>,
+    pub has_more: bool,
+}
+
+#[derive(Clone)]
+pub struct HistoryCache {
+    pub tips: Vec<String>,
+    pub oids: Vec<String>,
+    pub last_used: std::time::Instant,
+}
+
+fn history_input(tips: &[String]) -> Result<String, String> {
+    let mut seen = HashSet::new();
+    let mut input = String::new();
+    for tip in tips {
+        if !valid_oid(tip) {
+            return Err("无效提交 ID。".into());
+        }
+        if seen.insert(tip) {
+            input.push_str(tip);
+            input.push('\n');
+        }
+    }
+    Ok(input)
+}
+
+// 列出日期序的完整提交 SHA 快照；只传 SHA，供后续分页切片，不重复遍历提交图。
+pub fn history_snapshot(p: &Project, tips: &[String]) -> Result<Vec<String>, String> {
+    let input = history_input(tips)?;
+    if input.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut cmd = git_cmd(&p.path);
+    cmd.args(["rev-list", "--date-order", "--stdin", "--"]);
+    let output = output_with_input(cmd, 45, &input)?;
+    Ok(output
+        .lines()
+        .map(str::trim)
+        .filter(|line| valid_oid(line))
+        .map(str::to_owned)
+        .collect())
+}
+
+// 从已缓存的 SHA 快照读取一页；--no-walk=unsorted 保持快照顺序，避免再次遍历历史。
+pub fn history_page_from_oids(
+    p: &Project,
+    oids: &[String],
+    skip: usize,
+    limit: usize,
+) -> Result<HistoryPage, String> {
+    let limit = limit.clamp(1, 500);
+    if skip >= oids.len() {
+        return Ok(HistoryPage {
+            commits: Vec::new(),
+            has_more: false,
+        });
+    }
+    let end = (skip + limit).min(oids.len());
+    let page_oids = &oids[skip..end];
+    let has_more = end < oids.len();
+    let input = page_oids.join("\n") + "\n";
+    let mut cmd = git_cmd(&p.path);
+    cmd.args([
+        "log",
+        "--no-walk=unsorted",
+        COMMIT_FORMAT,
+        "--stdin",
+        "--",
+    ]);
+    let output = output_with_input(cmd, 45, &input)?;
+    let commits: Vec<Commit> = output.lines().filter_map(parse_commit).collect();
+    Ok(HistoryPage { commits, has_more })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn history_page(
+    p: &Project,
+    tips: &[String],
+    skip: usize,
+    limit: usize,
+) -> Result<HistoryPage, String> {
+    let mut seen = HashSet::new();
+    let mut input = String::new();
+    for tip in tips {
+        if !valid_oid(tip) {
+            return Err("无效提交 ID。".into());
+        }
+        if seen.insert(tip) {
+            input.push_str(tip);
+            input.push('\n');
+        }
+    }
+    if seen.is_empty() {
+        return Ok(HistoryPage {
+            commits: Vec::new(),
+            has_more: false,
+        });
+    }
+    let limit = limit.clamp(1, 500);
+    let mut cmd = git_cmd(&p.path);
+    cmd.args([
+        "log",
+        "--date-order",
+        COMMIT_FORMAT,
+        &format!("--skip={skip}"),
+        &format!("--max-count={}", limit + 1),
+        "--stdin",
+        "--",
+    ]);
+    let output = output_with_input(cmd, 45, &input)?;
+    let mut commits: Vec<Commit> = output.lines().filter_map(parse_commit).collect();
+    let has_more = commits.len() > limit;
+    commits.truncate(limit);
+    Ok(HistoryPage { commits, has_more })
+}
+
 pub fn divergence(p: &Project, local: &str, upstream: &str) -> Option<Vec<u32>> {
     if !valid_oid(local) || !valid_oid(upstream) {
         return None;

@@ -17,6 +17,15 @@ pub struct Project {
     pub git_expected: bool,
 }
 
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectMeta {
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -26,6 +35,8 @@ pub struct Settings {
     pub selected: Option<String>,
     #[serde(default)]
     pub agent_kind: Option<agent::Kind>,
+    #[serde(default)]
+    pub project_meta: std::collections::HashMap<String, ProjectMeta>,
     // Remember upgrades learned from legacy entries until the next successful settings write.
     #[serde(skip)]
     pub(crate) pending_kinds: bool,
@@ -49,6 +60,7 @@ impl Default for Settings {
             projects: Vec::new(),
             selected: None,
             agent_kind: None,
+            project_meta: Default::default(),
             pending_kinds: false,
             removed: Vec::new(),
             discovered: Default::default(),
@@ -112,6 +124,71 @@ impl Settings {
         }
         self.discovered.insert(project.id.clone(), identity);
         Ok(project)
+    }
+
+    pub fn set_project_meta(
+        &mut self,
+        id: &str,
+        pinned: Option<bool>,
+        group: Option<String>,
+    ) -> Result<(), String> {
+        if !self.projects.iter().any(|p| p.id == id) {
+            return Err("项目已移除。".into());
+        }
+        let meta = self.project_meta.entry(id.to_owned()).or_default();
+        if let Some(pinned) = pinned {
+            meta.pinned = pinned;
+        }
+        if let Some(group) = group {
+            let trimmed = group.trim();
+            if trimmed.chars().count() > 40 {
+                return Err("分组名称过长（最多 40 个字符）。".into());
+            }
+            if trimmed == "置顶" {
+                return Err("“置顶”是保留分区名称，请换一个分组名。".into());
+            }
+            meta.group = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            };
+        }
+        Ok(())
+    }
+
+    pub fn rename_group(&mut self, from: &str, to: &str) -> Result<usize, String> {
+        let source = from.trim();
+        let target = to.trim();
+        if source.is_empty() {
+            return Err("请选择要重命名的分组。".into());
+        }
+        if target.is_empty() {
+            return Err("新的分组名称不能为空。".into());
+        }
+        if target.chars().count() > 40 {
+            return Err("分组名称过长（最多 40 个字符）。".into());
+        }
+        if target == "置顶" {
+            return Err("“置顶”是保留分区名称，请换一个分组名。".into());
+        }
+        let ids: Vec<String> = self
+            .projects
+            .iter()
+            .filter(|p| {
+                self.project_meta
+                    .get(&p.id)
+                    .and_then(|meta| meta.group.as_deref())
+                    == Some(source)
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Err("该分组下没有项目。".into());
+        }
+        for id in &ids {
+            self.project_meta.entry(id.clone()).or_default().group = Some(target.to_owned());
+        }
+        Ok(ids.len())
     }
 
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
@@ -359,4 +436,46 @@ pub(crate) fn save_checked<T: Serialize + ?Sized>(
     check()?;
     file.persist(path).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_meta_roundtrips_and_legacy_settings_default_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let mut settings = Settings::default();
+        let project = settings.register(repo);
+        settings
+            .set_project_meta(&project.id, Some(true), Some("  工作  ".into()))
+            .unwrap();
+        let saved = dir.path().join("settings.json");
+        save(&saved, &settings).unwrap();
+        let mut loaded: Settings = load(&saved).unwrap();
+        let meta = loaded.project_meta.get(&project.id).unwrap();
+        assert!(meta.pinned);
+        assert_eq!(meta.group.as_deref(), Some("工作"));
+        assert!(loaded
+            .set_project_meta(&project.id, None, Some("x".repeat(41)))
+            .is_err());
+        assert!(loaded
+            .set_project_meta(&project.id, None, Some("置顶".into()))
+            .is_err());
+        assert_eq!(loaded.rename_group("工作", "项目组").unwrap(), 1);
+        assert_eq!(
+            loaded.project_meta.get(&project.id).unwrap().group.as_deref(),
+            Some("项目组")
+        );
+        assert!(loaded.rename_group("工作", "不存在").is_err());
+        assert!(loaded.rename_group("项目组", "置顶").is_err());
+        assert!(loaded.rename_group("项目组", "").is_err());
+        let legacy: Settings = serde_json::from_str(
+            r#"{"projects":[],"selected":null,"schemaVersion":1}"#,
+        )
+        .unwrap();
+        assert!(legacy.project_meta.is_empty());
+    }
 }

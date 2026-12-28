@@ -1,0 +1,304 @@
+:root {
+  color-scheme: light dark;
+
+  /* Apple HIG Semantic Surfaces (Light) */
+  --apple-bg: #ffffff;
+  --apple-bg-secondary: #f2f2f7;
+  --apple-bg-tertiary: #ffffff;
+  --apple-grouped-bg: #f2f2f7;
+  --apple-grouped-bg-secondary: #ffffff;
+  --apple-grouped-bg-tertiary: #f2f2f7;
+
+  /* Ambient backdrop tones for subtle refractive depth behind Liquid Glass chrome */
+  --ambient-a: rgba(0, 122, 255, 0.09);
+  --ambient-b: rgba(88, 86, 214, 0.07);
+  --ambient-c: rgba(52, 199, 89, 0.055);
+  --ambient-base: #f2f2f7;
+
+  /* Labels (Light) */
+  --apple-label: #000000;
+  --apple-label-secondary: rgba(60, 60, 67, 0.64);
+  --apple-label-tertiary: rgba(60, 60, 67, 0.36);
+  --apple-label-quaternary: rgba(60, 60, 67, 0.18);
+
+  /* Separators & Fills (Light) */
+  --apple-separator: rgba(60, 60, 67, 0.20);
+  --apple-separator-opaque: #c6c6c8;
+  --apple-fill: rgba(120, 120, 128, 0.16);
+  --apple-fill-secondary: rgba(120, 120, 128, 0.12);
+  --apple-fill-tertiary: rgba(118, 118, 128, 0.08);
+
+  /* System Accents (Light) */
+  --apple-blue: #007aff;
+  --apple-green: #34c759;
+  --apple-indigo: #5856d6;
+  --apple-orange: #ff9500;
+  --apple-purple: #af52de;
+  --apple-red: #ff3b30;
+  --apple-teal: #5ac8fa;
+  --apple-gray: #8e8e93;
+
+  /* Compatibility-safe semantic tints (replaces color-mix for macOS 13+ WKWebView) */
+  --tint-blue-bg: rgba(0, 122, 255, 0.13);
+  --tint-blue-active: rgba(0, 122, 255, 0.11);
+  --tint-blue-bar: rgba(0, 122, 255, 0.78);
+  --tint-green-bg: rgba(52, 199, 89, 0.15);
+  --tint-orange-bg: rgba(255, 149, 0, 0.15);
+  --tint-red-bg: rgba(255, 59, 48, 0.14);
+  --tint-purple-bg: rgba(175, 82, 222, 0.13);
+  --alert-orange-bg: rgba(255, 149, 0, 0.11);
+  --alert-red-bg: rgba(255, 59, 48, 0.11);
+  --focus-ring: rgba(0, 122, 255, 0.50);
+
+  /* Overlay glass opacity tuned for WebKit / macOS WKWebView legibility */
+  --overlay-glass-bg: rgba(255, 255, 255, 0.90);
+  --overlay-sheet-bg: rgba(248, 248, 252, 0.94);
+  --overlay-glass-border: rgba(0, 0, 0, 0.08);
+
+  /* Diff semantics (Light) */
+  --diff-add-bg: rgba(52, 199, 89, 0.12);
+  --diff-add-gutter: rgba(52, 199, 89, 0.20);
+  --diff-add-ink: #1a7f37;
+  --diff-remove-bg: rgba(255, 59, 48, 0.11);
+  --diff-remove-gutter: rgba(255, 59, 48, 0.18);
+  --diff-remove-ink: #b91c1c;
+  --diff-hunk-bg: rgba(0, 122, 255, 0.07);
+  --diff-hunk-ink: #0066cc;
+
+  /* Quiet elevation */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 14px rgba(0, 0, 0, 0.035);
+  --shadow-floating: 0 8px 28px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
+
+  /* Typography */
+  --apple-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Pro", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --apple-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --apple-font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Motion (SwiftUI springs) */
+  --spring-smooth: 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-snappy: 0.30s cubic-bezier(0.2, 0.9, 0.25, 1.05);
+
+  /* Geometry */
+  --hit-min: 44px;
+  --radius-card: 20px;
+  --radius-inner: 12px;
+  --radius-row: 12px;
+  --sidebar-width: 268px;
+
+  /* Glisse Liquid Glass theming */
+  --lg-fill: #007aff;
+  --lg-on: #34c759;
+  --lg-destructive: #ff3b30;
+  --lg-foreground: #111114;
+  --lg-corner-shape: squircle;
+  --lg-sidebar-width: 268px;
+  --lg-sidebar-width-icon: 56px;
+  --lg-sidebar-selection: rgba(0, 122, 255, 0.14);
+  --lg-rim-shine: 0.85;
+  --lg-glass-dispersion: 0.75;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --apple-bg: #000000;
+    --apple-bg-secondary: #1c1c1e;
+    --apple-bg-tertiary: #2c2c2e;
+    --apple-grouped-bg: #000000;
+    --apple-grouped-bg-secondary: #1c1c1e;
+    --apple-grouped-bg-tertiary: #2c2c2e;
+
+    --ambient-a: rgba(10, 132, 255, 0.14);
+    --ambient-b: rgba(94, 92, 230, 0.12);
+    --ambient-c: rgba(48, 209, 88, 0.08);
+    --ambient-base: #000000;
+
+    --apple-label: #ffffff;
+    --apple-label-secondary: rgba(235, 235, 245, 0.64);
+    --apple-label-tertiary: rgba(235, 235, 245, 0.36);
+    --apple-label-quaternary: rgba(235, 235, 245, 0.18);
+
+    --apple-separator: rgba(84, 84, 88, 0.50);
+    --apple-separator-opaque: #38383a;
+    --apple-fill: rgba(120, 120, 128, 0.32);
+    --apple-fill-secondary: rgba(120, 120, 128, 0.24);
+    --apple-fill-tertiary: rgba(118, 118, 128, 0.16);
+
+    --apple-blue: #0a84ff;
+    --apple-green: #30d158;
+    --apple-indigo: #5e5ce6;
+    --apple-orange: #ff9f0a;
+    --apple-purple: #bf5af2;
+    --apple-red: #ff453a;
+    --apple-teal: #64d2ff;
+    --apple-gray: #8e8e93;
+
+    --tint-blue-bg: rgba(10, 132, 255, 0.20);
+    --tint-blue-active: rgba(10, 132, 255, 0.18);
+    --tint-blue-bar: rgba(10, 132, 255, 0.82);
+    --tint-green-bg: rgba(48, 209, 88, 0.18);
+    --tint-orange-bg: rgba(255, 159, 10, 0.20);
+    --tint-red-bg: rgba(255, 69, 58, 0.20);
+    --tint-purple-bg: rgba(191, 90, 242, 0.20);
+    --alert-orange-bg: rgba(255, 159, 10, 0.14);
+    --alert-red-bg: rgba(255, 69, 58, 0.15);
+    --focus-ring: rgba(10, 132, 255, 0.58);
+
+    --overlay-glass-bg: rgba(36, 36, 40, 0.90);
+    --overlay-sheet-bg: rgba(28, 28, 32, 0.94);
+    --overlay-glass-border: rgba(255, 255, 255, 0.14);
+
+    --diff-add-bg: rgba(48, 209, 88, 0.14);
+    --diff-add-gutter: rgba(48, 209, 88, 0.24);
+    --diff-add-ink: #57e389;
+    --diff-remove-bg: rgba(255, 69, 58, 0.14);
+    --diff-remove-gutter: rgba(255, 69, 58, 0.24);
+    --diff-remove-ink: #ff8a80;
+    --diff-hunk-bg: rgba(10, 132, 255, 0.12);
+    --diff-hunk-ink: #66b2ff;
+
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-floating: 0 12px 36px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset;
+
+    --lg-fill: #0a84ff;
+    --lg-on: #30d158;
+    --lg-destructive: #ff453a;
+    --lg-foreground: #f5f5f7;
+    --lg-sidebar-selection: rgba(10, 132, 255, 0.24);
+    --lg-rim-shine: 0.65;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --apple-bg: #000000;
+  --apple-bg-secondary: #1c1c1e;
+  --apple-bg-tertiary: #2c2c2e;
+  --apple-grouped-bg: #000000;
+  --apple-grouped-bg-secondary: #1c1c1e;
+  --apple-grouped-bg-tertiary: #2c2c2e;
+
+  --ambient-a: rgba(10, 132, 255, 0.14);
+  --ambient-b: rgba(94, 92, 230, 0.12);
+  --ambient-c: rgba(48, 209, 88, 0.08);
+  --ambient-base: #000000;
+
+  --apple-label: #ffffff;
+  --apple-label-secondary: rgba(235, 235, 245, 0.64);
+  --apple-label-tertiary: rgba(235, 235, 245, 0.36);
+  --apple-label-quaternary: rgba(235, 235, 245, 0.18);
+
+  --apple-separator: rgba(84, 84, 88, 0.50);
+  --apple-separator-opaque: #38383a;
+  --apple-fill: rgba(120, 120, 128, 0.32);
+  --apple-fill-secondary: rgba(120, 120, 128, 0.24);
+  --apple-fill-tertiary: rgba(118, 118, 128, 0.16);
+
+  --apple-blue: #0a84ff;
+  --apple-green: #30d158;
+  --apple-indigo: #5e5ce6;
+  --apple-orange: #ff9f0a;
+  --apple-purple: #bf5af2;
+  --apple-red: #ff453a;
+  --apple-teal: #64d2ff;
+  --apple-gray: #8e8e93;
+
+  --tint-blue-bg: rgba(10, 132, 255, 0.20);
+  --tint-blue-active: rgba(10, 132, 255, 0.18);
+  --tint-blue-bar: rgba(10, 132, 255, 0.82);
+  --tint-green-bg: rgba(48, 209, 88, 0.18);
+  --tint-orange-bg: rgba(255, 159, 10, 0.20);
+  --tint-red-bg: rgba(255, 69, 58, 0.20);
+  --tint-purple-bg: rgba(191, 90, 242, 0.20);
+  --alert-orange-bg: rgba(255, 159, 10, 0.14);
+  --alert-red-bg: rgba(255, 69, 58, 0.15);
+  --focus-ring: rgba(10, 132, 255, 0.58);
+
+  --overlay-glass-bg: rgba(36, 36, 40, 0.90);
+  --overlay-sheet-bg: rgba(28, 28, 32, 0.94);
+  --overlay-glass-border: rgba(255, 255, 255, 0.14);
+
+  --diff-add-bg: rgba(48, 209, 88, 0.14);
+  --diff-add-gutter: rgba(48, 209, 88, 0.24);
+  --diff-add-ink: #57e389;
+  --diff-remove-bg: rgba(255, 69, 58, 0.14);
+  --diff-remove-gutter: rgba(255, 69, 58, 0.24);
+  --diff-remove-ink: #ff8a80;
+  --diff-hunk-bg: rgba(10, 132, 255, 0.12);
+  --diff-hunk-ink: #66b2ff;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-floating: 0 12px 36px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset;
+
+  --lg-fill: #0a84ff;
+  --lg-on: #30d158;
+  --lg-destructive: #ff453a;
+  --lg-foreground: #f5f5f7;
+  --lg-sidebar-selection: rgba(10, 132, 255, 0.24);
+  --lg-rim-shine: 0.65;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-solid-surfaces="true"] {
+  --lg-glass: var(--apple-grouped-bg-secondary);
+  --lg-sidebar-glass: var(--apple-grouped-bg-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* macOS WKWebView / Safari compatibility: ensure floating menus & popovers stay crisp and readable */
+.lg-menu-surface.lg-glass,
+.lg-context-menu-card.lg-glass,
+.lg-combobox-card.lg-glass {
+  --lg-blur: 28px;
+  background-color: var(--overlay-glass-bg) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(185%) !important;
+  backdrop-filter: blur(28px) saturate(185%) !important;
+  box-shadow:
+    inset 0 0 0 0.5px var(--overlay-glass-border),
+    0 14px 40px rgba(0, 0, 0, 0.18) !important;
+}
+
+.lg-sheet-panel.lg-glass,
+.lg-modal-card.lg-glass,
+.lg-dialog-card.lg-glass {
+  --lg-blur: 36px;
+  background-color: var(--overlay-sheet-bg) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(185%) !important;
+  backdrop-filter: blur(36px) saturate(185%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 20px 60px rgba(0, 0, 0, 0.22) !important;
+}
+
+.lg-sheet-bar {
+  background-color: transparent !important;
+  position: relative;
+  z-index: 2;
+}
+
+@supports not (backdrop-filter: blur(2px)) {
+  .lg-menu-surface.lg-glass,
+  .lg-context-menu-card.lg-glass,
+  .lg-combobox-card.lg-glass,
+  .lg-sheet-panel.lg-glass,
+  .lg-modal-card.lg-glass,
+  .lg-dialog-card.lg-glass,
+  .lg-sidebar {
+    background-color: var(--apple-grouped-bg-secondary) !important;
+  }
+}

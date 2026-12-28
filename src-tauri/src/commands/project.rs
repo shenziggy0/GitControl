@@ -329,6 +329,27 @@ pub fn project_restore(state: State<App>, project_id: String) -> Result<Settings
     })
 }
 
+#[tauri::command]
+pub fn project_rename_group(state: State<App>, from: String, to: String) -> Result<Settings> {
+    state.update(|s| {
+        s.rename_group(&from, &to)?;
+        Ok(s.clone())
+    })
+}
+
+#[tauri::command]
+pub fn project_update_meta(
+    state: State<App>,
+    project_id: String,
+    pinned: Option<bool>,
+    group: Option<String>,
+) -> Result<Settings> {
+    state.update(|s| {
+        s.set_project_meta(&project_id, pinned, group)?;
+        Ok(s.clone())
+    })
+}
+
 fn watch_paths(watcher: &mut notify::RecommendedWatcher, p: &Project) -> Option<RecursiveMode> {
     if !p.path.is_dir() {
         return None;

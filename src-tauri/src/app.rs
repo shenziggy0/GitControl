@@ -98,6 +98,7 @@ pub(crate) struct App {
     pub(crate) root: PathBuf,
     pub(crate) settings: Mutex<Settings>,
     pub(crate) remotes: Mutex<HashMap<String, git::Remote>>,
+    pub(crate) history: Mutex<HashMap<String, git::HistoryCache>>,
     pub(crate) checking: Mutex<HashSet<String>>,
     pub(crate) scanned_children: Mutex<ChildScans>,
     pub(crate) discovery: Mutex<Option<crate::discovery::Discovery>>,

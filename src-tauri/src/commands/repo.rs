@@ -4,6 +4,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::path::Path;
+use std::time::Instant;
 use tauri::{ipc::Channel, AppHandle, Manager, State};
 
 #[tauri::command]
@@ -102,6 +103,93 @@ pub async fn repo_history(
     let p = state.project(&project_id)?;
     background(move || git::history(&p, &tips)).await
 }
+const HISTORY_CACHE_ENTRIES: usize = 8;
+const HISTORY_SNAPSHOT_LIMIT: usize = 100_000;
+
+fn store_history_cache(
+    guard: &mut std::collections::HashMap<String, git::HistoryCache>,
+    project_id: &str,
+    cache: git::HistoryCache,
+) {
+    if guard.len() >= HISTORY_CACHE_ENTRIES && !guard.contains_key(project_id) {
+        if let Some(oldest) = guard
+            .iter()
+            .min_by_key(|(_, cache)| cache.last_used)
+            .map(|(key, _)| key.clone())
+        {
+            guard.remove(&oldest);
+        }
+    }
+    guard.insert(project_id.to_owned(), cache);
+}
+
+#[tauri::command]
+pub async fn repo_history_page(
+    state: State<'_, App>,
+    project_id: String,
+    tips: Vec<String>,
+    skip: usize,
+    limit: usize,
+) -> Result<git::HistoryPage> {
+    let p = state.project(&project_id)?;
+    let mut tips = tips;
+    tips.sort();
+    tips.dedup();
+    if tips.is_empty() {
+        return Ok(git::HistoryPage {
+            commits: Vec::new(),
+            has_more: false,
+        });
+    }
+    let cached = {
+        let mut guard = state.history.lock().unwrap();
+        let matches = guard
+            .get(&project_id)
+            .is_some_and(|cache| cache.tips == tips);
+        if !matches {
+            guard.remove(&project_id);
+            None
+        } else {
+            let cache = guard.get_mut(&project_id).unwrap();
+            cache.last_used = Instant::now();
+            Some(cache.oids.clone())
+        }
+    };
+    let oids = if let Some(oids) = cached {
+        oids
+    } else if skip == 0 {
+        // 首屏直接单次 git log 读取；只有用户真正翻页时才生成完整 SHA 快照
+        let page_project = p.clone();
+        let page_tips = tips.clone();
+        return background(move || git::history_page(&page_project, &page_tips, 0, limit)).await;
+    } else {
+        let snapshot_project = p.clone();
+        let snapshot_tips = tips.clone();
+        let oids =
+            background(move || git::history_snapshot(&snapshot_project, &snapshot_tips)).await?;
+        if oids.len() > HISTORY_SNAPSHOT_LIMIT {
+            // 极大仓库不缓存完整 SHA 快照，回退到按 skip 切片以避免长期占用内存
+            let page_project = p.clone();
+            let page_tips = tips.clone();
+            return background(move || git::history_page(&page_project, &page_tips, skip, limit))
+                .await;
+        }
+        let mut guard = state.history.lock().unwrap();
+        store_history_cache(
+            &mut guard,
+            &project_id,
+            git::HistoryCache {
+                tips,
+                oids: oids.clone(),
+                last_used: Instant::now(),
+            },
+        );
+        oids
+    };
+    let page_project = p;
+    background(move || git::history_page_from_oids(&page_project, &oids, skip, limit)).await
+}
+
 #[tauri::command]
 pub async fn repo_detail(
     state: State<'_, App>,
@@ -171,4 +259,39 @@ pub async fn repo_patch(
         git::patch(&p, oid.as_deref(), &path, &group).map(Value::String)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::time::Duration;
+
+    #[test]
+    fn history_cache_evicts_least_recently_used_project() {
+        let now = Instant::now();
+        let mut cache = HashMap::new();
+        for index in 0..HISTORY_CACHE_ENTRIES {
+            cache.insert(
+                format!("p{index}"),
+                git::HistoryCache {
+                    tips: Vec::new(),
+                    oids: Vec::new(),
+                    last_used: now + Duration::from_secs(index as u64),
+                },
+            );
+        }
+        store_history_cache(
+            &mut cache,
+            "new",
+            git::HistoryCache {
+                tips: Vec::new(),
+                oids: Vec::new(),
+                last_used: now + Duration::from_secs(99),
+            },
+        );
+        assert_eq!(cache.len(), HISTORY_CACHE_ENTRIES);
+        assert!(!cache.contains_key("p0"));
+        assert!(cache.contains_key("new"));
+    }
 }

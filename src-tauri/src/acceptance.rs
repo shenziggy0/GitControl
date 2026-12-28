@@ -217,6 +217,45 @@ fn sidebar_tags_locate_their_commit_including_tag_only_history() {
 }
 
 #[test]
+fn history_page_returns_ordered_chunks_without_gaps() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path();
+    let project = repository(path);
+    for index in 0..6 {
+        fs::write(path.join("first"), format!("改 {index}\n")).unwrap();
+        run(path, &["add", "first"]);
+        run(path, &["commit", "-m", &format!("分页提交 {index}")]);
+    }
+    let status = git::status(&project).unwrap();
+    let tips: Vec<_> = status.head.into_iter().collect();
+    let all = git::history(&project, &tips).unwrap();
+    assert!(all.len() >= 7);
+
+    let snapshot = git::history_snapshot(&project, &tips).unwrap();
+    assert_eq!(snapshot.len(), all.len());
+    assert_eq!(snapshot[0], all[0].sha);
+    let cached = git::history_page_from_oids(&project, &snapshot, 0, 3).unwrap();
+    assert_eq!(cached.commits.len(), 3);
+    assert!(cached.has_more);
+    assert_eq!(cached.commits[0].sha, all[0].sha);
+    let cached_tail =
+        git::history_page_from_oids(&project, &snapshot, snapshot.len(), 3).unwrap();
+    assert!(cached_tail.commits.is_empty());
+    assert!(!cached_tail.has_more);
+    let first = git::history_page(&project, &tips, 0, 3).unwrap();
+    assert_eq!(first.commits.len(), 3);
+    assert!(first.has_more);
+    assert_eq!(first.commits[0].sha, all[0].sha);
+    let second = git::history_page(&project, &tips, 3, 3).unwrap();
+    assert_eq!(second.commits.len(), 3);
+    assert_eq!(second.commits[0].sha, all[3].sha);
+    let tail = git::history_page(&project, &tips, all.len(), 3).unwrap();
+    assert!(tail.commits.is_empty());
+    assert!(!tail.has_more);
+    assert!(git::history_page(&project, &tips, 0, 0).is_ok());
+}
+
+#[test]
 fn missing_tag_object_keeps_the_workbench_and_other_tags_available() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path();
@@ -885,4 +924,80 @@ fn failed_scan_revokes_previous_children_and_late_results_cannot_register_them()
         .unwrap();
     assert!(scans.lookup("group", &first, relative).is_err());
     assert!(scans.lookup("group", &fresh, relative).is_ok());
+}
+
+#[test]
+#[ignore = "需要 GITCONTROL_PERF_REPO 指向大型测试仓库"]
+fn perf_history_smoke() {
+    use std::time::Instant;
+    let path = std::env::var("GITCONTROL_PERF_REPO")
+        .expect("设置 GITCONTROL_PERF_REPO 后运行此性能基准");
+    let project = Project {
+        git_expected: true,
+        id: "perf".into(),
+        path: path.into(),
+        name: "Perf".into(),
+    };
+    let status = git::status(&project).unwrap();
+    let mut tips: Vec<String> = Vec::new();
+    if let Some(head) = status.head {
+        tips.push(head);
+    }
+    tips.extend(status.local.iter().map(|branch| branch.oid.clone()));
+    tips.extend(status.tracking.iter().map(|branch| branch.oid.clone()));
+    tips.sort();
+    tips.dedup();
+    let branches = status.local.len() + status.tracking.len();
+    let started = Instant::now();
+    let all = git::history(&project, &tips).unwrap();
+    println!(
+        "perf history full: {} commits, {} refs, {:?}",
+        all.len(),
+        branches,
+        started.elapsed()
+    );
+    let started = Instant::now();
+    let snapshot = git::history_snapshot(&project, &tips).unwrap();
+    println!(
+        "perf history snapshot: {} commits, {:?}",
+        snapshot.len(),
+        started.elapsed()
+    );
+    for (label, skip) in [("page1", 0usize), ("page2", 200), ("page10", 1800)] {
+        let started = Instant::now();
+        let page = git::history_page(&project, &tips, skip, 200).unwrap();
+        println!(
+            "perf history {}: {} commits, has_more={}, {:?}",
+            label,
+            page.commits.len(),
+            page.has_more,
+            started.elapsed()
+        );
+        let started = Instant::now();
+        let page =
+            git::history_page_from_oids(&project, &snapshot, skip, 200).unwrap();
+        println!(
+            "perf history cached {}: {} commits, has_more={}, {:?}",
+            label,
+            page.commits.len(),
+            page.has_more,
+            started.elapsed()
+        );
+    }
+    let started = Instant::now();
+    let mut skip = 0usize;
+    let mut total = 0usize;
+    loop {
+        let page = git::history_page(&project, &tips, skip, 200).unwrap();
+        total += page.commits.len();
+        skip += page.commits.len();
+        if !page.has_more || page.commits.is_empty() {
+            break;
+        }
+    }
+    println!(
+        "perf history all pages: {} commits, {:?}",
+        total,
+        started.elapsed()
+    );
 }

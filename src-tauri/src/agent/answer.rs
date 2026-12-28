@@ -493,7 +493,7 @@ mod answer_tests {
         };
         let installed = discover();
         let only = std::env::var("GITCONTROL_AGENT_SMOKE").ok();
-        let kinds = [Kind::Antigravity, Kind::CodeBuddy, Kind::Pi, Kind::Cursor]
+        let kinds = [Kind::Codex, Kind::Antigravity, Kind::CodeBuddy, Kind::Pi, Kind::Cursor]
             .into_iter()
             .filter(|kind| {
                 only.as_deref()
